@@ -7,6 +7,8 @@
     {"in": "@All", "key": "all", "clean": "All"},
     {"in": "#가,나，다", "key": "가나다", "clean": "가나다"},
     {"in": "홍길동#2", "key": "홍길동2", "clean": "홍길동#2"},
+    {"in": "홍 길동#A1B2", "key": "홍길동a1b2", "clean": "홍길동#A1B2"},
+    {"in": "홍길동#3fx0", "key": "홍길동3fx0", "clean": "홍길동3fx0"},
     {"in": "#12", "key": "12", "clean": "12"},
     {"in": "a#b #3", "key": "ab3", "clean": "ab#3"},
     {"in": "", "key": "", "clean": ""}

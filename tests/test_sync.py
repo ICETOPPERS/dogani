@@ -263,19 +263,20 @@ class SyncTest(unittest.TestCase):
             self.assertIsNone(self.host._reach(["All"], [self.guest_id], self.host._labels()))
 
     def test_same_name_view(self):
-        """같은 이름 팀원: /schedule·/me 는 요청한 팀원 기준 이름 (자기는 그냥 이름, 남은 #번호)"""
+        """같은 이름 팀원: /schedule·/me 는 요청한 팀원 기준 이름 (자기는 그냥 이름, 남은 #id앞글자)"""
         code = self.host.create_invite()
         st, res = Client(self.base, "", token="").call("/api/join", {"code": code, "name": "동료"}, raw=True)
         self.assertEqual(st, 200, res)
         other = Client(self.base, self.host.space_id, token=res["token"])
-        self.host.data["members"][self.guest_id]["joined"] = "2026-01-01T00:00:00"   # 같은 초에 들어와도 순서 고정
         d = self.guest.doc()
         self.assertEqual(self.guest.write(d["content"] + "==261120==, 반차, @동료\n", d["mtime"])[0], 200)
         self.assertIn("@동료~" + self.guest_id, self.owner.doc()["content"])
         mine, theirs = self.guest.call("/schedule")[1], other.call("/schedule")[1]
         ev = lambda sch: next(e for e in sch["decos"] + sch["events"] if e["title"] == "반차")
-        self.assertEqual((ev(mine)["members"], ev(theirs)["members"]), (["동료"], ["동료#1"]))
-        self.assertTrue({"동료", "동료#2"} <= set(mine["members"]) and "동료#1" not in mine["members"])
+        mark = {m["id"]: m["label"] for m in self.host.members()}   # 주인이 보는 이름 = 둘 다 #id앞글자
+        self.assertTrue(mark[self.guest_id].startswith("동료#" + self.guest_id[:4]))
+        self.assertEqual((ev(mine)["members"], ev(theirs)["members"]), (["동료"], [mark[self.guest_id]]))
+        self.assertTrue({"동료", mark[res["id"]]} <= set(mine["members"]) and mark[self.guest_id] not in mine["members"])
         me = other.call("/me")[1]
         self.assertEqual((me["me"]["label"], me["me"]["name"]), ("동료", "동료"))
 

@@ -1836,7 +1836,7 @@ class doganiApp(QObject):
 
     def set_group_by_name(self, name, group, on):
         """이름으로 멤버를 그룹에 넣거나 뺌. 같은 이름의 멤버·그룹이 함께 있는 내 PC 스페이스 모두에 적용
-        (이름 = 달력 칩 글자라 보이는 이름 label 로 맞춤: 같은 이름이 여럿이면 '이름#2' 처럼 구분돼 옴)"""
+        (이름 = 달력 칩 글자라 보이는 이름 label 로 맞춤: 같은 이름이 여럿이면 '이름#a1b2' 처럼 구분돼 옴)"""
         name, group, done = name_key(name), name_key(group), False
         for host, ms, gs in self.group_pairs():
             m = next((m for m in ms if name_key(m["label"]) == name), None)
