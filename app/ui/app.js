@@ -1178,7 +1178,8 @@
     },
     close() { $("ev-add").hidden = true; this.ev = null; markRange(null); },
     /** id = "ev-add-tags" | "ev-add-members" (쉼표 구분 입력칸) */
-    inputTags(id = "ev-add-tags") { return $(id).value.split(/[,，]/).map(cleanName).filter(Boolean); },
+    // 태그는 # 를 모두 뺌 (cleanName 이 남기는 끝의 #숫자 는 같은 이름 팀원 구분용이라 태그에는 해당 없음)
+    inputTags(id = "ev-add-tags") { return $(id).value.split(/[,，]/).map((v) => cleanName(v).replace(/#/g, "")).filter(Boolean); },
     toggleTag(t, id = "ev-add-tags") {
       const tags = this.inputTags(id), k = tags.indexOf(t);
       if (k < 0) tags.push(t); else tags.splice(k, 1);

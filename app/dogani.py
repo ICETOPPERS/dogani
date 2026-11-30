@@ -343,7 +343,7 @@ class Tray(QObject):
             gsub = self.member_group_items(sid, m, groups)
             tail = f"  [{', '.join(map(amp, m['groups']))}]" if m["groups"] else ""
             if m["admin"]:
-                items.append(Item(f"{n}  {m['name']} (나){tail}", pystray.Menu(*gsub) if gsub else None,
+                items.append(Item(f"{n}  {m['label']} (나){tail}", pystray.Menu(*gsub) if gsub else None,
                                   enabled=bool(gsub)))
                 continue
             ps = m["perm_set"]
@@ -363,7 +363,7 @@ class Tray(QObject):
                     for i in invites if i.get("mid") == m["id"]]
             sub.append(Item("내보내기", self.emit("kick", (sid, m["id"]))))
             ro = " (보기만)" if m["perm"] == "read" else ""
-            items.append(Item(f"{n}  {m['name']}{ro}{tail}", pystray.Menu(*sub)))
+            items.append(Item(f"{n}  {m['label']}{ro}{tail}", pystray.Menu(*sub)))
         for i in invites:
             if i.get("mid"):
                 continue
@@ -406,7 +406,7 @@ class Tray(QObject):
         for n, m in enumerate(e.get("members") or [], 1):
             me = " (나)" if m.get("id") == e.get("mid") else ""
             tail = f"  [{', '.join(map(amp, m['groups']))}]" if m.get("groups") else ""
-            items.append(Item(f"{n}  {m.get('name', '')}{me}{tail}", None, enabled=False))
+            items.append(Item(f"{n}  {m.get('label') or m.get('name', '')}{me}{tail}", None, enabled=False))
         return items + [pystray.Menu.SEPARATOR, Item("스페이스에서 나가기", self.emit("leave_space", sid))]
 
     def space_list(self):
@@ -835,6 +835,8 @@ VK_LBUTTON = 0x01
 WM_MOUSEACTIVATE, MA_ACTIVATEANDEAT = 0x0021, 2
 WM_WINDOWPOSCHANGING, SWP_NOZORDER, SWP_SHOWWINDOW = 0x0046, 0x0004, 0x0040
 HWND_BOTTOM = 1
+SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE = 0x0001, 0x0002, 0x0010
+user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
 
 
 class WINDOWPOS(ctypes.Structure):
@@ -919,7 +921,7 @@ class Overlay(QWidget):
                     # 처음 표시될 때부터 맨 아래(바탕화면 바로 위)에 놓음: 잠깐 맨 위로 떴다 내려가지 않게
                     pos.insert_after = HWND_BOTTOM
                     pos.flags &= ~SWP_NOZORDER
-                elif self.app.cfg["wake_click"]:
+                elif self.app.cfg["wake_click"] and not getattr(self, "_sinking", False):
                     # 바탕화면 고정: 눌러도 다른 창 위로 올라오지 않게 (깨어나기만 함)
                     pos.flags |= SWP_NOZORDER
         return super().nativeEvent(event_type, message)
@@ -957,6 +959,16 @@ class Overlay(QWidget):
         target = find_desktop_window()
         if (get_owner(hwnd) or None) != (target or None):
             set_owner(hwnd, target)
+            # 소유자만 바꾸면 쌓임 순서는 그대로라, 켤 때 바탕화면을 못 찾아 다른 창 위에 뜬 채로 남을 수 있음
+            # → 맨 아래로 내림 (nativeEvent 의 순서 고정이 이 이동은 막지 않게 표시).
+            # 바탕화면 창을 못 찾았을 때(탐색기 재시작 중)는 내리지 않음: 소유자 없이 맨 아래면 바탕화면 뒤로 숨음
+            if not target:
+                return
+            self._sinking = True
+            try:
+                user32.SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
+            finally:
+                self._sinking = False
 
     def place_on_saved_screen(self):
         """모니터별로 기억한 위치(작업 영역 기준 상대 좌표)로 옮김. 기억한 모니터가 없으면 주 모니터의 같은 상대 위치."""
@@ -1823,10 +1835,11 @@ class doganiApp(QObject):
         return out
 
     def set_group_by_name(self, name, group, on):
-        """이름으로 멤버를 그룹에 넣거나 뺌. 같은 이름의 멤버·그룹이 함께 있는 내 PC 스페이스 모두에 적용"""
+        """이름으로 멤버를 그룹에 넣거나 뺌. 같은 이름의 멤버·그룹이 함께 있는 내 PC 스페이스 모두에 적용
+        (이름 = 달력 칩 글자라 보이는 이름 label 로 맞춤: 같은 이름이 여럿이면 '이름#2' 처럼 구분돼 옴)"""
         name, group, done = name_key(name), name_key(group), False
         for host, ms, gs in self.group_pairs():
-            m = next((m for m in ms if name_key(m["name"]) == name), None)
+            m = next((m for m in ms if name_key(m["label"]) == name), None)
             g = next((g for g in gs if name_key(g["name"]) == group), None)
             if m and g:
                 host.set_member_group(m["id"], g["id"], on)
@@ -1839,13 +1852,13 @@ class doganiApp(QObject):
         rows, key = {}, name_key(name)   # rows: 메뉴 글자 → 지금 들어 있음
         for host, ms, gs in self.group_pairs():
             if kind == "member":
-                m = next((m for m in ms if name_key(m["name"]) == key), None)
+                m = next((m for m in ms if name_key(m["label"]) == key), None)
                 for g in gs if m else ():
                     rows[g["name"]] = rows.get(g["name"], False) or g["id"] in m["group_ids"]
             else:
                 g = next((g for g in gs if name_key(g["name"]) == key), None)
                 for m in ms if g else ():
-                    rows[m["name"]] = rows.get(m["name"], False) or g["id"] in m["group_ids"]
+                    rows[m["label"]] = rows.get(m["label"], False) or g["id"] in m["group_ids"]
         if not rows:
             return self.tray.notify("멤버 그룹을 바꿀 수 있는 내 PC 스페이스가 없습니다." if kind == "member"
                                     else "이 멤버 그룹에 넣을 수 있는 멤버가 없습니다.")
@@ -1878,7 +1891,7 @@ class doganiApp(QObject):
                 host.cancel_invite(rest[0])
         elif name == "kick":
             m = next((m for m in host.members() if m["id"] == rest[0]), None)
-            if m and QMessageBox.question(None, APP_NAME, f"{m['name']} 님을 이 스페이스에서 내보낼까요?") == QMessageBox.StandardButton.Yes:
+            if m and QMessageBox.question(None, APP_NAME, f"{m['label']} 님을 이 스페이스에서 내보낼까요?") == QMessageBox.StandardButton.Yes:
                 host.kick(rest[0])
         elif name == "perm":
             try:

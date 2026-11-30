@@ -36,9 +36,10 @@
   // 근태 = 빨강(--sun), 태그 = 태그 색, 태그 없는 할일 = --text-muted (본문보다 한 단계 옅게), 나머지 = --accent
   const eventColor = (ev) => (ev.off ? "var(--sun)" : ev.tags && ev.tags.length ? `hsl(${tagHue(ev.tags[0])} 70% 50%)` : ev.task ? "var(--text-muted)" : "var(--accent)");
 
-  // ---- @이름: cleanName = 일정 줄에 적는 꼴(공백·@·#·쉼표 뺌), nameKey = 비교용(+소문자, schedule.name_key 와 같은 규칙)
-  const cleanName = (v) => String(v || "").replace(/[@#,，\s]/g, "");
-  const nameKey = (v) => cleanName(v).toLowerCase();
+  // ---- @이름: cleanName = 일정 줄에 적는 꼴(공백·@·#·쉼표 뺌. 끝의 #숫자는 남김: 같은 이름 팀원을 서버가 "홍길동#2" 로 구분해 보냄),
+  //      nameKey = 비교용(# 까지 빼고 소문자, schedule.name_key 와 같은 규칙)
+  const cleanName = (v) => String(v || "").replace(/[@,，\s]/g, "").replace(/#(?!\d+$)|^#/g, "");
+  const nameKey = (v) => cleanName(v).replace(/#/g, "").toLowerCase();
   /** 이름 목록 → cleanName 꼴, 빈 이름·같은 nameKey 는 처음 것만 */
   function uniqNames(list) {
     const seen = new Set();

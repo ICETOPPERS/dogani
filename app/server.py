@@ -540,7 +540,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/me":
             # 팀원 PC 가 주기적으로 보내는 신호 (접속 중 표시) → 팀원 목록을 받는다
             team.touch(mid)
-            members = team.members()
+            members = team.members(mid)
             me = next((m for m in members if m["id"] == mid), None)
             # pc = 호스트 PC 이름: 호스트 IP 가 바뀌면 팀원이 이 이름으로 다시 찾음
             return self._send_json({"me": me, "members": members, "pub": team.pub, "team": team.name,
@@ -556,14 +556,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/events":
             return self._stream(team.hub, ctx)
         if path == "/schedule" and method == "GET":
-            return self._send_json({"events": team.with_authors(team.store.schedule()), "writable": writable,
-                                    "decos": team.with_authors(team.store.decorations()),
+            return self._send_json({"events": team.with_authors(team.store.schedule(), mid), "writable": writable,
+                                    "decos": team.with_authors(team.store.decorations(), mid),
                                     # 날짜 붙은 할일은 주인 달력에만 (내 노트 할일은 남에게 보이지 않음)
                                     "tasks": team.store.dated_tasks() if ctx.owner else [],
-                                    "members": team.mention_names(),   # @멤버 칩 후보 (팀원·그룹·all)
-                                    "groups": team.group_cards()})     # 사이드바 멤버 그룹 칩 (구성원·권한 미리보기)
+                                    "members": team.mention_names(mid),   # @멤버 칩 후보 (팀원·그룹·all, 이 팀원이 보는 이름)
+                                    "groups": team.group_cards(mid)})  # 사이드바 멤버 그룹 칩 (구성원·권한 미리보기)
         # 팀원이 생긴 뒤부터 새로 쓰거나 고친 줄에 작성자 꼬리표 (혼자 쓰는 동안은 노트가 예전과 같음)
-        stamp = None if team.solo else (lambda old, new: schedule.stamp(old, new, mid, team.member_ids()))
+        stamp = None if team.solo else (lambda old, new: schedule.stamp(old, new, mid, team.member_ids(mid)))
         self._space(method, path, qs, team.store, team.hub, writable=writable, stamp=stamp)
 
     # ------------------------------------------------------------ 스페이스 공통 (개인·팀)

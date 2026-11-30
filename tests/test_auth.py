@@ -53,17 +53,74 @@ class InviteTest(HostCase):
         self.assertEqual(self.error(self.join, "SHORT"), ("bad_code", 401))
 
     def test_name_rules(self):
-        """빈 이름·겹치는 이름(대소문자·띄어쓰기 무시)·그룹 이름은 거절하고 초대장은 남김"""
+        """빈 이름·그룹 이름·all 은 거절하고 초대장은 남김. 팀원과 같은 이름(대소문자·띄어쓰기 무시)은 받음"""
         self.join(self.host.create_invite(), "Kim Lee")
         code = self.host.create_invite()
         self.assertEqual(self.error(self.join, code, "   "), ("bad_name", 400))
-        self.assertEqual(self.error(self.join, code, "kimlee"), ("name_taken", 409))
-        self.assertEqual(self.error(self.join, code, "주인"), ("name_taken", 409))
         self.host.create_group("전산")
         self.assertEqual(self.error(self.join, code, "전산"), ("name_taken", 409))
         self.assertEqual(self.error(self.join, code, "ALL"), ("name_taken", 409))
         self.assertTrue(self.host.has_invite(code))
         self.assertEqual(self.join(code, "  새   사람  ")["name"], "새 사람")
+        self.assertEqual(self.join(self.host.create_invite(), "kimlee")["name"], "kimlee")
+        self.assertEqual(self.join(self.host.create_invite(), "주인")["name"], "주인")
+
+
+class SameNameTest(HostCase):
+    """같은 이름 팀원: 실제 이름은 그대로, 보이는 이름만 구분 (보는 사람 자신은 그냥 이름)"""
+
+    def setUp(self):
+        super().setUp()
+        self.a = self.join(self.host.create_invite(), "홍길동")["id"]
+        self.host.data["members"][self.a]["joined"] = "2026-01-01T00:00:00"   # 들어온 순서 고정
+        self.b = self.join(self.host.create_invite(), "홍 길동")["id"]   # name_key 로 같은 이름
+        self.host.data["members"][self.b]["joined"] = "2026-01-02T00:00:00"
+
+    def labels(self, viewer=None):
+        with self.host.lock:
+            return self.host._labels(viewer)
+
+    def test_numbered(self):
+        """그룹으로 못 가르면 들어온 순서로 #1·#2, 보는 사람마다 번호는 같고 자기만 그냥 이름"""
+        owner = self.host.owner_id
+        self.assertEqual(self.labels(owner), {owner: "주인", self.a: "홍길동#1", self.b: "홍 길동#2"})
+        self.assertEqual(self.labels(self.a), {owner: "주인", self.a: "홍길동", self.b: "홍 길동#2"})
+        self.assertEqual(self.host.data["members"][self.b]["name"], "홍 길동")   # 실제 이름은 그대로
+        self.host.update_profile(self.b, "다른이")   # 이름을 바꾸면 겹침이 풀림
+        self.assertEqual(self.labels(owner)[self.a], "홍길동")
+
+    def test_by_group(self):
+        """각자 남과 겹치지 않는 그룹이 있으면 이름(그룹), 하나라도 없으면 모두 번호"""
+        it, hr, all_ = self.host.create_group("전산"), self.host.create_group("인사"), self.host.create_group("공통")
+        for mid in (self.a, self.b):
+            self.host.set_member_group(mid, all_, True)
+        self.host.set_member_group(self.a, it, True)
+        self.assertEqual(self.labels()[self.a], "홍길동#1")   # b 는 남과 다른 그룹이 없음
+        self.host.set_member_group(self.b, hr, True)
+        self.assertEqual((self.labels()[self.a], self.labels()[self.b]), ("홍길동(전산)", "홍 길동(인사)"))
+        self.assertEqual(self.labels(self.b)[self.b], "홍 길동")
+
+    def test_label_clash(self):
+        """붙인 이름이 다른 팀원·그룹 이름과 같은 꼴이 되면 그 번호·그룹 표시는 건너뜀"""
+        self.join(self.host.create_invite(), "홍길동1")
+        self.host.create_group("홍길동(전산)")
+        it, hr = self.host.create_group("전산"), self.host.create_group("인사")
+        self.host.set_member_group(self.a, it, True)
+        self.host.set_member_group(self.b, hr, True)
+        self.assertEqual((self.labels()[self.a], self.labels()[self.b]), ("홍길동#2", "홍 길동#3"))
+
+    def test_mentions(self):
+        """@이름#번호 → 그 사람 ~id, 그냥 @이름 은 쓰는 사람 자신만, 남이 쓰면 id 를 안 붙임"""
+        import schedule
+        stamp = lambda mid, line: schedule.stamp("", line + "\n", mid, self.host.member_ids(mid))
+        self.assertIn(f"@홍길동#2~{self.b}", stamp(self.a, "261120, 반차, @홍길동#2"))
+        self.assertIn(f"@홍길동~{self.a}", stamp(self.a, "261120, 반차, @홍길동"))
+        self.assertIn("@홍길동 ", stamp(self.host.owner_id, "261120, 반차, @홍길동"))
+        evs = [{"members": ["홍길동"], "member_ids": [self.b], "by": self.a}]
+        ev = self.host.with_authors(evs, self.b)[0]
+        self.assertEqual((ev["members"], ev["who"]["by"]), (["홍 길동"], "홍길동#1"))
+        self.assertEqual(self.host.mention_names(self.a)[:3], ["주인", "홍길동", "홍 길동#2"])
+        self.assertEqual({m["id"]: m["label"] for m in self.host.members()}[self.a], "홍길동#1")
 
     def test_reinvite_min_iat(self):
         """다시 초대로 새 PC 가 참여하면 예전 PC 토큰(같은 초에 만든 것 포함)은 무효, 이름은 그대로"""

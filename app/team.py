@@ -15,6 +15,8 @@
   * 내보내기 = 팀원 목록에서 삭제, 다시 초대로 참여 = min_iat 올림
 - 그룹: groups = {그룹id: {name, perm}}, 팀원 groups = [그룹id]. 한 사람이 여러 그룹에 들 수 있음.
   일정의 @그룹 = 그 그룹 팀원 모두, @all = 팀원 모두 (근태·멤버 필터에서 펼침). 그룹 이름은 팀원 이름·all 과 겹치지 않음
+- 같은 이름의 팀원(동명이인·한 사람의 여러 PC)도 참여할 수 있음. 실제 이름(team.json)은 그대로 두고 보일 때만 구분 (_labels):
+  서로 다른 그룹에 들었으면 '이름(그룹)', 아니면 들어온 순서로 '이름#1'·'이름#2'. 보는 사람 자신은 그냥 이름
 - 권한: 관리자는 항상 write. 팀원 perm 이 read|write 로 적혀 있으면 그것(개인 지정), 없으면 그룹을 따름
   (그룹 중 하나라도 write 면 write, 그룹이 있는데 모두 read 면 read, 그룹이 없으면 스페이스 기본 권한 default_perm).
   default_perm: 새로 만든 스페이스는 read (보기만으로 시작해 쓸 사람만 열어 줌), 키가 없는 예전 파일은 write (예전 동작 유지)
@@ -201,8 +203,40 @@ class TeamHost:
             return bool(v) and v.get("exp", 0) > time.time()
 
     # -- members
+    def _labels(self, viewer=None):
+        """팀원 id → 보이는 이름 (lock 안에서 부름). 실제 이름은 그대로 두고, 같은 이름(name_key)이 여럿일 때만 구분:
+        각자 다른 사람과 겹치지 않는 그룹이 있으면 '이름(그룹)', 하나라도 없으면 들어온 순서로 '이름#1'·'이름#2'.
+        번호는 보는 사람과 상관없이 같음 ("홍길동#2 님" 으로 서로 부를 수 있게). 보는 사람(viewer) 자신은 그냥 이름
+        (내 PC 의 '내 이름'·'(나)' 표시·근태 '내 쉬는 날' 판정이 이름 글자로 맞추므로). viewer 를 안 주면 주인.
+        붙인 이름이 다른 팀원·그룹 이름이나 all 과 같은 꼴(name_key)이 되면 그 번호는 건너뜀 (@이름 이 한 사람만 가리키게)"""
+        if viewer is None:
+            viewer = getattr(self, "owner_id", None)
+        members, groups = self.data["members"], self.data["groups"]
+        same = {}
+        for mid, m in members.items():
+            same.setdefault(name_key(m["name"]), []).append(mid)
+        taken = set(same) | {name_key(g["name"]) for g in groups.values()} | {ALL_NAME}
+        out = {}
+        for ids in same.values():
+            if len(ids) == 1:
+                out[ids[0]] = members[ids[0]]["name"]
+                continue
+            ids.sort(key=lambda i: (members[i].get("joined", ""), i))
+            gs = {i: {groups[g]["name"] for g in members[i].get("groups") or () if g in groups} for i in ids}
+            own = {i: sorted(gs[i].difference(*(gs[j] for j in ids if j != i)), key=str.casefold) for i in ids}
+            tags = [f"({own[i][0]})" for i in ids] if all(own.values()) else []
+            if not tags or any(name_key(members[ids[0]]["name"] + t) in taken for t in tags):
+                n, tags = 0, []
+                while len(tags) < len(ids):
+                    n += 1
+                    if name_key(f"{members[ids[0]]['name']}#{n}") not in taken:
+                        tags.append(f"#{n}")
+            for i, t in zip(ids, tags):
+                out[i] = members[i]["name"] if i == viewer else members[i]["name"] + t
+        return out
+
     def _find_name(self, name):
-        """그 이름을 쓰는 팀원 id. 그룹 이름·all 이면 "" (@이름 이 겹치지 않게 팀원도 못 씀), 없으면 None"""
+        """그 이름을 쓰는 팀원 id (같은 이름이 여럿이면 처음 것). 그룹 이름·all 이면 "" (@이름 이 겹치지 않게 팀원도 못 씀), 없으면 None"""
         key = name_key(name)
         for mid, m in self.data["members"].items():
             if name_key(m["name"]) == key:
@@ -222,7 +256,7 @@ class TeamHost:
                 if m.get("admin"):
                     return mid
             name = clean_name(name) or "관리자"
-            if self._find_name(name) is not None:
+            if self._find_name(name) == "":
                 name += "(관리자)"
             mid = secrets.token_hex(4)
             self.data["members"][mid] = {"name": name, "admin": True, "min_iat": 0,
@@ -283,15 +317,16 @@ class TeamHost:
         with self.lock:
             if self._purge():
                 self._save()
-            out = []
+            out, label = [], self._labels(self.owner_id)
             for c, v in self.data["invites"].items():
-                m = self.data["members"].get(v.get("mid") or "")
-                out.append({"code": format_invite(c), "left": int(v["exp"] - now), "mid": v.get("mid") or "",
-                            "label": f"{m['name']} 다시 초대" if m else "새 팀원"})
+                mid = v.get("mid") or ""
+                out.append({"code": format_invite(c), "left": int(v["exp"] - now), "mid": mid,
+                            "label": f"{label[mid]} 다시 초대" if mid in label else "새 팀원"})
         return sorted(out, key=lambda i: i["left"])
 
     def join(self, ip, code, name):
-        """초대장 코드 + 그 PC 의 '내 이름' → 토큰. 성공하면 초대장은 폐기 (이름이 겹치면 초대장은 남음)
+        """초대장 코드 + 그 PC 의 '내 이름' → 토큰. 성공하면 초대장은 폐기 (그룹 이름·all 과 겹치면 초대장은 남음)
+        같은 이름의 팀원이 있어도 받음 (보일 때 _labels 가 구분)
         틀린 횟수 제한은 server.JoinGate 가 IP 마다 함 (스페이스마다 따로 세면 여러 스페이스로 우회됨)"""
         code = normalize_invite(code)
         name = clean_name(name)
@@ -312,12 +347,8 @@ class TeamHost:
                 else:
                     if not name:
                         raise TeamError("bad_name", "이름이 비어 있습니다.")
-                    other = self._find_name(name)
-                    if other == "":
-                        raise _taken(other)
-                    if other is not None:
-                        raise TeamError("name_taken", f"'{name}' 은(는) 이미 팀에 있는 이름입니다. "
-                                        "본인이면 관리자에게 '다시 초대'를 부탁하세요.", 409)
+                    if self._find_name(name) == "":
+                        raise _taken("")
                     mid = secrets.token_hex(4)
                     self.data["members"][mid] = {
                         "name": name, "admin": False, "min_iat": 0, "last_seen": 0,
@@ -365,11 +396,8 @@ class TeamHost:
                 name = clean_name(name)
                 if not name:
                     raise TeamError("bad_name", "이름을 입력하세요.")
-                other = self._find_name(name)
-                if other == "":
-                    raise _taken(other)
-                if other is not None and other != mid:
-                    raise TeamError("name_taken", "다른 팀원이 쓰는 이름입니다.", 409)
+                if self._find_name(name) == "":
+                    raise _taken("")
                 m["name"] = name
             self._save()
             return m["name"]
@@ -490,13 +518,13 @@ class TeamHost:
                 m.pop("groups", None)
             self._changed()
 
-    def group_cards(self):
-        """달력 사이드바 멤버 그룹 칩용: [{name, members: [{name, perm}]}] 이름순.
+    def group_cards(self, viewer=None):
+        """달력 사이드바 멤버 그룹 칩용: [{name, members: [{name, perm}]}] 이름순. 팀원 이름은 viewer 가 보는 이름.
         권한은 그룹 설정이 아니라 그 팀원의 실제 권한 (개인 지정이 우선이라 미리보기가 실제와 같게)"""
         with self.lock:
-            ms = self.data["members"].values()
+            ms, label = self.data["members"].items(), self._labels(viewer)
             out = [{"name": g["name"],
-                    "members": [{"name": m["name"], "perm": self._perm(m)} for m in ms if gid in (m.get("groups") or ())]}
+                    "members": [{"name": label[mid], "perm": self._perm(m)} for mid, m in ms if gid in (m.get("groups") or ())]}
                    for gid, g in self.data["groups"].items()]
         return sorted(out, key=lambda g: g["name"].casefold())
 
@@ -509,36 +537,36 @@ class TeamHost:
         return sorted(out, key=lambda g: g["name"].casefold())
 
     # -- 일정 작성자 (줄 끝 꼬리표 id → 이름)
-    def with_authors(self, events):
+    def with_authors(self, events, viewer=None):
         """일정 목록에 작성·수정 팀원 이름(who) 붙이고, id 붙은 @멤버·@그룹은 지금 이름으로. 꼬리표 없는 줄은 그대로.
-        @그룹·@all 이 있으면 reach = 가리키는 팀원 이름 모두 (근태 '내 쉬는 날' 판정용)"""
+        팀원 이름은 viewer 가 보는 이름 (_labels). @그룹·@all 이 있으면 reach = 가리키는 팀원 이름 모두 (근태 '내 쉬는 날' 판정용)"""
         with self.lock:
-            members, groups = self.data["members"], self.data["groups"]
-            name = lambda i: (members.get(i) or {}).get("name", "(나간 팀원)") if i else ""
+            groups, label = self.data["groups"], self._labels(viewer)
+            name = lambda i: label.get(i, "(나간 팀원)") if i else ""
             out = []
             for ev in events:
                 if ev.get("by"):
                     ev = {**ev, "who": {"by": name(ev["by"]), "mod": name(ev.get("mod"))}}
                 if any(ev.get("member_ids") or ()):   # @이름~id → 지금 이름 (나간 팀원·지운 그룹은 적힌 이름 그대로)
-                    ev = {**ev, "members": [(members.get(i) or groups.get(i) or {}).get("name", n)
+                    ev = {**ev, "members": [label.get(i) or (groups.get(i) or {}).get("name", n)
                                             for n, i in zip(ev["members"], ev["member_ids"])]}
-                reach = self._reach(ev.get("members") or (), ev.get("member_ids") or ())
+                reach = self._reach(ev.get("members") or (), ev.get("member_ids") or (), label)
                 if reach is not None:
                     ev = {**ev, "reach": reach}
                 out.append(ev)
             return out
 
-    def _reach(self, names, ids):
-        """@그룹·@all 을 팀원 이름으로 펼친 목록 (lock 안에서 부름). 그룹·all 이 없으면 None"""
+    def _reach(self, names, ids, label):
+        """@그룹·@all 을 팀원 이름(label = _labels 결과)으로 펼친 목록 (lock 안에서 부름). 그룹·all 이 없으면 None"""
         members, groups = self.data["members"], self.data["groups"]
         out, wide = [], False
         for n, i in zip(names, list(ids) + [""] * len(names)):
             # 팀원 id 가 아니면 그룹: id 로, 없거나 지운 그룹 id 면 이름으로 (같은 이름으로 다시 만든 그룹)
             gid = None if i in members else (i if i in groups else self._find_group(n))
             if name_key(n) == ALL_NAME and i not in members:   # 예전에 'All' 이라는 팀원이 있었으면 그 사람
-                hit = [m["name"] for m in members.values()]
+                hit = [label[mid] for mid in members]
             elif gid:
-                hit = [m["name"] for m in members.values() if gid in (m.get("groups") or ())]
+                hit = [label[mid] for mid, m in members.items() if gid in (m.get("groups") or ())]
             else:
                 out.append(n)
                 continue
@@ -546,25 +574,27 @@ class TeamHost:
             out += hit
         return list(dict.fromkeys(out)) if wide else None
 
-    def member_ids(self):
+    def member_ids(self, viewer=None):
         """{name_key(이름): 팀원id·그룹id}: 일정 저장 때 @이름·@그룹 에 ~id 붙이기용 (schedule.stamp).
+        팀원은 viewer 가 보는 이름으로 (@홍길동#2 → 그 사람. 같은 이름이 여럿일 때 그냥 @홍길동 은 viewer 자신, 남이면 안 붙임).
         id 를 붙여 두면 그룹 이름을 바꿔도 일정이 따라감. @all 은 붙이지 않음"""
         with self.lock:
             ids = {name_key(g["name"]): gid for gid, g in self.data["groups"].items()}
-            ids.update({name_key(m["name"]): mid for mid, m in self.data["members"].items()})
+            ids.update({name_key(n): mid for mid, n in self._labels(viewer).items()})
             return ids
 
-    def mention_names(self):
-        """@ 칩 후보: 팀원 이름 + 그룹 이름 + all"""
+    def mention_names(self, viewer=None):
+        """@ 칩 후보: 팀원 이름(viewer 가 보는 이름) + 그룹 이름 + all"""
         with self.lock:
-            return ([m["name"] for m in self.data["members"].values()] +
+            return (list(self._labels(viewer).values()) +
                     sorted(g["name"] for g in self.data["groups"].values()) + [ALL_NAME])
 
-    def members(self):
+    def members(self, viewer=None):
+        """팀원 목록. name = 실제 이름, label = viewer 가 보는 이름 (viewer 를 안 주면 주인 기준: 트레이)"""
         now = time.time()
         with self.lock:
-            groups = self.data["groups"]
-            out = [{"id": mid, "name": m["name"], "admin": bool(m.get("admin")),
+            groups, label = self.data["groups"], self._labels(viewer)
+            out = [{"id": mid, "name": m["name"], "label": label[mid], "admin": bool(m.get("admin")),
                     "perm": self._perm(m), "perm_set": m.get("perm", "auto") if not m.get("admin") else "write",
                     "groups": [groups[g]["name"] for g in m.get("groups") or () if g in groups],
                     "group_ids": [g for g in m.get("groups") or () if g in groups],
