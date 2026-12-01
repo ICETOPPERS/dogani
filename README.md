@@ -154,7 +154,7 @@ python tests/e2e_ui.py
 
 ### 편집기 빌드
 
-편집기는 CodeMirror 6 기반이며 소스는 `app/editor/src/main.js` 에 있습니다. 고친 뒤 `app/editor/build.bat` 을 실행하면 `app/ui/vendor/editor.js` 가 만들어집니다. 이 과정에는 Node.js가 필요합니다.
+편집기 소스는 `app/editor/src/main.js` 에 있습니다. 고친 뒤 `app/editor/build.bat` 을 실행하면 `app/ui/vendor/editor.js` 가 만들어집니다. 이 과정에는 Node.js가 필요합니다.
 
 ### exe 빌드
 

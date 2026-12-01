@@ -2,9 +2,6 @@
 
 ## 미커밋 작업
 
-- 레포를 ICETOPPERS/dogani 로 옮김: 업데이트 주소(`updater.py` `REPO`)·README 설치 링크·origin 바꿈. 옛 주소는 GitHub 넘겨주기로 이어짐. 설치된 PC 가 새 태그로 올라온 뒤 옛 조직 nodogani 삭제
-  - /code-review (medium) 2026-11-26: 지금 설치 파일·내장 코드에 옛 REPO 가 남음 → 옛 조직 삭제는 런처 재빌드·새 Release 뒤로. 옛 조직을 지우면 이름이 풀려 옛 updater 가 남의 설치 파일을 믿을 수 있음(설치 파일은 서명 검사 없음) → 그때까지 조직 유지. 옛 PC 는 새 REPO 코드 태그를 먼저 받아야 설치 파일 업데이트가 됨(Release 주소 접두사 검사). 옛 주소 codeload zip·tags API 넘겨주기는 직접 확인함(200)
-
 ## 시험
 
 ## 아직 정할 것
@@ -55,15 +52,16 @@
 
 ## 다음 할 일
 
-- [ ] exe 재빌드·Release: 미뤄 둔 런처 변경 + 새 installer.iss(설치 후 다시 띄우기). 앱 안 런처 업데이트는 이 Release 부터 동작. Release 는 build.bat 으로 빌드한 그 태그에
+- [ ] exe 재빌드·Release: 미뤄 둔 런처 변경 + 새 installer.iss(설치 후 다시 띄우기) + 새 저장소 주소. 앱 안 런처 업데이트는 이 Release 부터 동작. Release 는 build.bat 으로 빌드한 그 태그에. 설치된 PC 는 새 저장소 주소가 든 코드 태그를 먼저 받아야 이 설치 파일을 받음
 - [ ] X-dogani-Host·User 헤더: 서버는 더 안 읽음. 동료 PC 가 모두 새 버전이 된 뒤 보내는 쪽(`http_json`·`ClientHeaders`)과 CORS 허용 목록에서 지우기
 - [ ] 실제 스페이스에서 `NoteStore._scan` 시간 측정 → 느리면 개선 (refresh 경쟁도 같이)
 - [ ] 큰 파일 나누기(`TeamHost` → `Space` 이름 정리 포함) → ROADMAP.md 참고
 - [ ] 개발자 가이드·문서 사이트, 외부 달력 내보내기, 근무일·휴일 지정 → ROADMAP.md 참고
-- [ ] 기술 부채 5단계 뒤 디자인 시스템 검토 (ROADMAP 1번과 같이): DESIGN.md 3절 tint 값(18%·80%)이 코드(28%·55%, `--tint-line` 75%)와 다름 / 토큰 안 거친 색 약 10곳(`#fff`, 빨강 `#e05252`·`#e5484d` 둘, 콜아웃 색, `#9e9e9e`) / 간격·크기 토큰 없음 / `tokens.json` 원본 분리, 견본 페이지·피그마(무료) 여부. 모바일은 앱 말고 오버레이 웹(PWA) 쪽으로
+- [ ] 기술 부채 5단계 뒤 디자인 시스템 검토 (ROADMAP 1번과 같이): 토큰 안 거친 색 약 10곳(`#fff`, 빨강 `#e05252`·`#e5484d` 둘, 콜아웃 색, `#9e9e9e`) / 간격·크기 토큰 없음 / `tokens.json` 원본 분리, 견본 페이지·피그마(무료) 여부. 모바일은 앱 말고 오버레이 웹(PWA) 쪽으로
 
 ## 보류
 
 - [ ] 투명 여백 클릭 통과
 - [ ] 설치 용량 줄이기 (이슈 #2)
+- [ ] 옛 조직 nodogani 삭제: 모든 PC 가 새 저장소 주소의 코드 태그와 새 런처 Release 를 받은 뒤 (그전에는 지우지 않고 둠)
 - [ ] v26.11.18 설정 옮기기(`migrate_spaces`·`LEGACY_TEAM_SPACE`) 걷어내기: 동료 PC 가 모두 v26.11.18 이후가 된 뒤
