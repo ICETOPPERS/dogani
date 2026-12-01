@@ -44,6 +44,7 @@ Windows 전용 단일 프로그램. 노트 서버, 오버레이 뷰어, 트레�
 | `app/codesign.py` | 배포 서명 만들기·확인 (`release.sig`) |
 | `tools/sign_release.py` | 배포 PC 에서 태그 커밋 직전에 `app/release.sig` 를 만듦 |
 | `tools/fake_pc.py` | 이 PC 에서 다른 PC 하나를 소스로 띄움 (설정 `%TEMP%\dogani-pc-<이름>`·포트·실행 확인 이름을 따로). 두 PC 확인용 |
+| `tools/test_all.py` | 시험 묶음(Python·JS, `--e2e` 면 화면 2개도)을 한 번에 돌리고 CHECKSHEET "시험" 에 붙일 한 줄(`- 날짜 Python N/N · node N/N …`)을 출력. 하나라도 실패하면 종료 코드 1 |
 | `tools/sandbox.py`·`sandbox_run.ps1` | Windows Sandbox 로 깨끗한 PC 시험: 설치·실행·덮어 설치·자동 업데이트식 설치·제거 자동, `pc` 는 켜 둔 채로 다른 IP 의 PC. Sandbox 는 스마트 앱 컨트롤이 켜져 있어 서명 없는 설치 파일을 막으므로 안에서 끄고(관리되는 회사 PC 와 같게) 진행, `pc` 는 Sandbox 방화벽도 끔 |
 | `app/liveupdate.py` | exe에서는 버전 표시, 소스 실행에서는 `devreload` 연결 |
 | `app/devreload.py` | 개발 중 ui 변경 시 새로 고침, .py 변경 시 재시작 |
@@ -254,6 +255,8 @@ Ed25519 개인키 `sign_key` 와 초대장 목록 `invites` 를 둠. 호스트 �
 | Python 단위·시나리오 | `python -m unittest discover -s tests -v` | `tests/test_*.py` |
 | JS 단위 | `node --test tests/` | `tests/*.test.mjs` |
 | 화면 2개 + 실제 서버 | `python tests/e2e_ui.py` (1~2분, 끝줄 `N/N 통과`) | 끊김·동시 편집 |
+
+세 묶음을 한 번에: `python tools/test_all.py [--e2e]` (끝에 묶음별 통과 개수 한 줄).
 
 | 파일 | 보는 것 |
 |---|---|
