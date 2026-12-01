@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const read = (...p) => readFileSync(join(here, ...p), "utf8");
+// 경계를 "\n" 으로 찾으므로 줄바꿈을 LF 로 맞춤 (Windows 에서 git 이 CRLF 로 꺼내면 못 찾음)
+const read = (...p) => readFileSync(join(here, ...p), "utf8").replace(/\r\n/g, "\n");
 const app = read("..", "app", "ui", "app.js");
 const cal = read("..", "app", "ui", "calendar.js");
 const shared = JSON.parse(read("fixtures", "shared.json"));
