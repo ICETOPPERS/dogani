@@ -1,0 +1,100 @@
+"""Windows Sandbox 로 '깨끗한 다른 PC' 시험: 설치 파일 설치·실행·덮어 설치·자동 업데이트식 설치·제거, 다른 IP 에서 참여.
+
+    "/c/Program Files/Python313/python.exe" tools/sandbox.py          설치~제거를 자동으로 돌리고 결과를 여기에 출력
+    "/c/Program Files/Python313/python.exe" tools/sandbox.py pc       설치해서 켜 둔 채로 둠 (참여·방화벽 확인은 직접)
+    --setup <경로>   설치 파일 (기본 dist/dogani-setup.exe, 없으면 Sandbox 안에서 최신 Release 를 받음)
+
+- Sandbox 는 '기능 켜기/끄기' 에서 Windows Sandbox 를 켜야 함. 한 번에 하나만 뜸, 닫으면 안의 것은 다 지워짐
+- 망은 이 PC 를 거쳐 나감 (인터넷·LAN 됨). 사내 프록시를 직접 지정해야 하는 망이면 Sandbox 안에서도 지정해야 함
+- Sandbox 는 새 윈도우라 스마트 앱 컨트롤이 켜져 있어 서명 없는 설치 파일을 막음 → 안에서 끄고 진행 (결과 첫 줄에 남김)
+- pc: Sandbox 방화벽을 끔 (확인창에 답할 사람이 없으면 차단 규칙이 생겨 허용 규칙보다 앞섬). 이 PC 는 Sandbox 에서 기본 게이트웨이 주소
+- 작업 폴더 %TEMP%\\dogani-sandbox 만 Sandbox 와 나눔 (저장소·실제 설정은 안 보임). 결과는 그 안 result\\
+"""
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+WORK = os.path.join(tempfile.gettempdir(), "dogani-sandbox")
+INSIDE = r"C:\Users\WDAGUtilityAccount\Desktop\dogani"
+SANDBOX = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsSandbox.exe")
+WAIT_MIN = 15
+
+
+def wsb(mode):
+    # LogonCommand 는 창 없이 돌 수 있어 start 로 PowerShell 창을 따로 띄움 (진행을 Sandbox 안에서도 보게)
+    cmd = (f'cmd.exe /c start "dogani" powershell.exe -NoProfile -ExecutionPolicy Bypass -NoExit '
+           f'-File "{INSIDE}\\run.ps1" -Mode {mode}')
+    return f"""<Configuration>
+  <MappedFolders>
+    <MappedFolder>
+      <HostFolder>{WORK}</HostFolder>
+      <SandboxFolder>{INSIDE}</SandboxFolder>
+      <ReadOnly>false</ReadOnly>
+    </MappedFolder>
+  </MappedFolders>
+  <LogonCommand>
+    <Command>{cmd}</Command>
+  </LogonCommand>
+</Configuration>
+"""
+
+
+def prepare(mode, setup):
+    shutil.rmtree(WORK, ignore_errors=True)
+    os.makedirs(WORK)
+    if setup:
+        shutil.copy2(setup, os.path.join(WORK, "dogani-setup.exe"))
+    # Sandbox 의 Windows PowerShell 5.1 은 BOM 없는 UTF-8 을 ANSI 로 읽어 한글이 깨짐 → BOM 붙여 복사
+    with open(os.path.join(ROOT, "tools", "sandbox_run.ps1"), encoding="utf-8") as f:
+        script = f.read()
+    with open(os.path.join(WORK, "run.ps1"), "w", encoding="utf-8-sig", newline="\r\n") as f:
+        f.write(script)
+    path = os.path.join(WORK, "dogani.wsb")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(wsb(mode))
+    return path
+
+
+def wait_result():
+    done, log = os.path.join(WORK, "result", "DONE"), os.path.join(WORK, "result", "result.txt")
+    shown, end = 0, time.time() + WAIT_MIN * 60
+    while time.time() < end:
+        if os.path.exists(log):
+            with open(log, encoding="utf-8-sig", errors="replace") as f:
+                lines = f.read().splitlines()
+            for line in lines[shown:]:
+                print(line, flush=True)
+            shown = len(lines)
+        if os.path.exists(done):
+            with open(done, encoding="ascii", errors="replace") as f:
+                return f.read().strip() == "ok"
+        time.sleep(2)
+    print(f"{WAIT_MIN}분 안에 끝나지 않았습니다. Sandbox 창을 확인해 주세요.")
+    return False
+
+
+def main():
+    p = argparse.ArgumentParser(description="Windows Sandbox 로 dogani 설치·참여 시험")
+    p.add_argument("mode", nargs="?", default="install", choices=["install", "pc"])
+    p.add_argument("--setup", default=os.path.join(ROOT, "dist", "dogani-setup.exe"), help="설치 파일 경로")
+    a = p.parse_args()
+    if not os.path.exists(SANDBOX):
+        sys.exit("Windows Sandbox 가 없습니다. 'Windows 기능 켜기/끄기' 에서 켜 주세요.")
+    setup = a.setup if os.path.exists(a.setup) else None
+    print(f"설치 파일: {setup or '없음 → Sandbox 안에서 최신 Release 를 받음'}")
+    path = prepare(a.mode, setup)
+    subprocess.Popen([SANDBOX, path])
+    print(f"Sandbox 를 띄웠습니다. 작업 폴더: {WORK}")
+    if a.mode == "pc":
+        print("Sandbox 창의 PowerShell 에 이 Sandbox 주소가 나옵니다.")
+        return
+    sys.exit(0 if wait_result() else 1)
+
+
+if __name__ == "__main__":
+    main()

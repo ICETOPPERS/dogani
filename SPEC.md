@@ -43,6 +43,8 @@ Windows 전용 단일 프로그램. 노트 서버, 오버레이 뷰어, 트레�
 | `app/updater.py` | 최신 태그 zip을 받아 서명을 확인한 뒤 `app.new` 에 풀어 둠. 최신 Release 설치 파일을 받아 두었다가 켤 때 조용히 설치함 |
 | `app/codesign.py` | 배포 서명 만들기·확인 (`release.sig`) |
 | `tools/sign_release.py` | 배포 PC 에서 태그 커밋 직전에 `app/release.sig` 를 만듦 |
+| `tools/fake_pc.py` | 이 PC 에서 다른 PC 하나를 소스로 띄움 (설정 `%TEMP%\dogani-pc-<이름>`·포트·실행 확인 이름을 따로). 두 PC 확인용 |
+| `tools/sandbox.py`·`sandbox_run.ps1` | Windows Sandbox 로 깨끗한 PC 시험: 설치·실행·덮어 설치·자동 업데이트식 설치·제거 자동, `pc` 는 켜 둔 채로 다른 IP 의 PC. Sandbox 는 스마트 앱 컨트롤이 켜져 있어 서명 없는 설치 파일을 막으므로 안에서 끄고(관리되는 회사 PC 와 같게) 진행, `pc` 는 Sandbox 방화벽도 끔 |
 | `app/liveupdate.py` | exe에서는 버전 표시, 소스 실행에서는 `devreload` 연결 |
 | `app/devreload.py` | 개발 중 ui 변경 시 새로 고침, .py 변경 시 재시작 |
 | `app/deps.py` | exe에 넣을 모듈 목록. 여기 없는 모듈은 받은 코드에서 import할 수 없음 |
@@ -256,6 +258,7 @@ Ed25519 개인키 `sign_key` 와 초대장 목록 `invites` 를 둠. 호스트 �
 | 파일 | 보는 것 |
 |---|---|
 | `test_sync.py` | 실제 `ShareServer` 를 띄워 HTTP 로 주인·팀원 흉내: 권한(주인 비밀값·LAN IP·토큰·read/write·그룹·기본 권한), `tasks` 주인만, 내 초대장 참여 거부, 409 충돌·동시 저장, `~id` 꼬리표, 같은 이름 팀원의 요청자 기준 이름, SSE, 깨진 `space.json`·`team.json` |
+| `test_twopc.py` | PC A·B 가 각자 `ShareServer` 를 띄우고 B 는 앱의 `http_json`·`host_proof`·`find_host` 로 A 에 붙음: 참여 응답, 내 초대장 거부, 401(토큰 없음·남의 스페이스 토큰·내보냄), 보기만·그룹 변경 SSE 알림, `@팀원` 이름 바꾸기, 바뀐 IP 다시 찾기(서명 확인) |
 | `test_auth.py` | `TeamHost`·`JoinGate` 직접: 초대장 만료·다시 초대(`min_iat`)·토큰·`/hello` 서명 제한·참여 잠금, 같은 이름 팀원의 보이는 이름·`~id` |
 | `test_parse.py` | `schedule.parse_line`·`stamp`·`~id` 붙이기, 노트 할일·파일 이름, `holidays._clean`, 공용 정답(`fixtures/shared.json`) |
 | `test_config.py` | `load_config`·예전 설정 옮기기·`unsaved.json`, `updater.stage`·태그 목록·런처 설치 파일 업데이트, `app/*.py` 의 import ⊆ `deps.py` |
@@ -269,3 +272,4 @@ Ed25519 개인키 `sign_key` 와 초대장 목록 `invites` 를 둠. 호스트 �
 - JS 시험은 `app.js`·`calendar.js` 에서 원본 함수를 잘라 실행함 (복사본을 두지 않음). 함수 이름이나 경계 주석을 바꾸면 시험이 "찾지 못함" 으로 깨지므로 같이 고침.
 - Python 과 JS 가 같아야 하는 규칙(일정 줄 쓰기·읽기, `@이름` 비교, 할일 정규식)은 `fixtures/shared.json` 하나에 정답을 두고 양쪽이 읽음. 한쪽 규칙만 바꾸면 다른 쪽 시험이 깨짐.
 - 화면 모양·디자인은 시험하지 않음.
+- 자동 시험 밖의 수동 확인 도구: 같은 PC 에서 두 PC 흉내는 `tools/fake_pc.py`, 설치·제거·다른 IP 는 `tools/sandbox.py` (Windows Sandbox). 한 프로세스에 `ShareServer` 를 둘 띄울 수 있게 서버마다 핸들러 클래스를 따로 만듦.

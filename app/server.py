@@ -721,8 +721,9 @@ class ShareServer:
             host.hub.broadcast("reload", {})
 
     def start(self):
-        Handler.share = self
-        self.httpd = _HTTPServer(("0.0.0.0", self.port), Handler)
+        # 서버마다 핸들러 클래스를 따로: Handler.share 에 바로 넣으면 한 프로세스의 두 번째 서버(두 PC 시험)가 첫 서버 요청까지 가로챔
+        handler = type("Handler", (Handler,), {"share": self})
+        self.httpd = _HTTPServer(("0.0.0.0", self.port), handler)
         self.running = True
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         threading.Thread(target=self._watch_loop, daemon=True).start()
