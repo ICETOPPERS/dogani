@@ -75,6 +75,12 @@ test("정규식 (할일 체크 칸·목록 기호·작성자 꼬리표·할일 �
   }
 });
 
+// 노트 할일 수 (진행 막대): Python count_tasks 와 같은 정답
+const countTasks = new Function(cut(app, "function countTasks(lines) {", "\n  /** 제목은 파일명이 아니라", "countTasks") + "\nreturn countTasks;")();
+test("할일 수 ([>] 나중 할일은 안 셈)", () => {
+  for (const c of shared.counts) assert.deepEqual(countTasks(c.text.split("\n")), c.count, c.text);
+});
+
 test("태그 이름 일괄 변경", () => {
   const src = "# 팀 일정\n261120, 점검, #전산 #외근\n261121, 교육, #전산팀\n261122,가,#전산,장소\n- [ ] 할일 #전산\n261123，나，#전산\n";
   const out = renameTag(src, "전산", "IT");

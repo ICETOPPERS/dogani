@@ -1,8 +1,9 @@
 """Windows Sandbox 로 '깨끗한 다른 PC' 시험: 설치 파일 설치·실행·덮어 설치·자동 업데이트식 설치·제거, 다른 IP 에서 참여.
 
-    "/c/Program Files/Python313/python.exe" tools/sandbox.py          설치~제거를 자동으로 돌리고 결과를 여기에 출력
+    "/c/Program Files/Python313/python.exe" tools/sandbox.py          설치~제거를 자동으로 돌리고 결과를 여기에 출력 (Sandbox 창은 최소화)
     "/c/Program Files/Python313/python.exe" tools/sandbox.py pc       설치해서 켜 둔 채로 둠 (참여·방화벽 확인은 직접)
     --setup <경로>   설치 파일 (기본 dist/dogani-setup.exe, 없으면 Sandbox 안에서 최신 Release 를 받음)
+    --show          자동 시험에서도 Sandbox 창을 최소화하지 않음
 
 - Sandbox 는 '기능 켜기/끄기' 에서 Windows Sandbox 를 켜야 함. 한 번에 하나만 뜸, 닫으면 안의 것은 다 지워짐
 - 망은 이 PC 를 거쳐 나감 (인터넷·LAN 됨). 사내 프록시를 직접 지정해야 하는 망이면 Sandbox 안에서도 지정해야 함
@@ -44,6 +45,12 @@ def wsb(mode):
 """
 
 
+def running():
+    """Sandbox 는 한 번에 하나만 뜸: 이미 떠 있으면 작업 폴더가 잠겨 지우지도 못하므로 먼저 알림"""
+    out = subprocess.run(["tasklist", "/fo", "csv", "/nh"], capture_output=True, text=True, errors="replace").stdout
+    return "WindowsSandboxRemoteSession" in out or "WindowsSandboxClient" in out
+
+
 def prepare(mode, setup):
     shutil.rmtree(WORK, ignore_errors=True)
     os.makedirs(WORK)
@@ -58,6 +65,36 @@ def prepare(mode, setup):
     with open(path, "w", encoding="utf-8") as f:
         f.write(wsb(mode))
     return path
+
+
+def minimize(wait=90):
+    """Sandbox 창을 최소화: 자동 시험이 도는 동안 사용자의 작업 화면을 가리지 않게.
+    창 제목이 윈도우 언어마다 달라("Windows Sandbox"·"Windows 샌드박스") 제목에 든 낱말로 찾음. 못 찾으면 그대로 둠."""
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    found = []
+
+    def each(hwnd, _):
+        n = user32.GetWindowTextLengthW(hwnd)
+        if n and user32.IsWindowVisible(hwnd):
+            buf = ctypes.create_unicode_buffer(n + 1)
+            user32.GetWindowTextW(hwnd, buf, n + 1)
+            if "Sandbox" in buf.value or "샌드박스" in buf.value:
+                found.append(hwnd)
+        return True
+
+    proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(each)
+    end = time.time() + wait
+    while time.time() < end:
+        found.clear()
+        user32.EnumWindows(proc, 0)
+        if found:
+            for hwnd in found:
+                user32.ShowWindow(hwnd, 6)   # SW_MINIMIZE
+            return True
+        time.sleep(1)
+    return False
 
 
 def wait_result():
@@ -82,9 +119,12 @@ def main():
     p = argparse.ArgumentParser(description="Windows Sandbox 로 dogani 설치·참여 시험")
     p.add_argument("mode", nargs="?", default="install", choices=["install", "pc"])
     p.add_argument("--setup", default=os.path.join(ROOT, "dist", "dogani-setup.exe"), help="설치 파일 경로")
+    p.add_argument("--show", action="store_true", help="자동 시험에서도 Sandbox 창을 최소화하지 않음")
     a = p.parse_args()
     if not os.path.exists(SANDBOX):
         sys.exit("Windows Sandbox 가 없습니다. 'Windows 기능 켜기/끄기' 에서 켜 주세요.")
+    if running():
+        sys.exit("Windows Sandbox 가 이미 떠 있습니다. 닫은 뒤 다시 실행해 주세요.")
     setup = a.setup if os.path.exists(a.setup) else None
     print(f"설치 파일: {setup or '없음 → Sandbox 안에서 최신 Release 를 받음'}")
     path = prepare(a.mode, setup)
@@ -93,6 +133,8 @@ def main():
     if a.mode == "pc":
         print("Sandbox 창의 PowerShell 에 이 Sandbox 주소가 나옵니다.")
         return
+    if not a.show and minimize():
+        print("Sandbox 창을 최소화했습니다. 결과는 여기에 나옵니다.")
     sys.exit(0 if wait_result() else 1)
 
 

@@ -6,9 +6,11 @@
  *  - 체크박스·글머리표·들여쓰기 가이드·구분선은 위젯, 표는 커서가 밖에 있으면 표로
  *  - 편집기에 포커스가 없으면(읽기 전용 포함) 전부 렌더링된 상태
  *
+ * 서식: 도구 막대(app.js → command(이름))·단축키(FORMAT_KEYS)·글자를 고른 채 기호 입력(wrapInput)
+ *
  * window.DoganiEditor.create(parent, opts) 로 생성 (app.js 에서 사용). 빌드: app/editor/build.bat
  */
-import { EditorState, StateField, StateEffect, Compartment, Transaction } from "@codemirror/state";
+import { EditorState, EditorSelection, StateField, StateEffect, Compartment, Transaction, Prec } from "@codemirror/state";
 import { EditorView, Decoration, ViewPlugin, WidgetType, keymap, drawSelection } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentMore, indentLess, insertTab } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
@@ -46,12 +48,13 @@ function toucher(state) {
 
 // ------------------------------------------------------------ widgets
 class Checkbox extends WidgetType {
-  constructor(checked) { super(); this.checked = checked; }
-  eq(o) { return o.checked === this.checked; }
+  /** later = 나중 할일 `[>]` (점선 네모) */
+  constructor(checked, later) { super(); this.checked = checked; this.later = !!later; }
+  eq(o) { return o.checked === this.checked && o.later === this.later; }
   toDOM() {
     const s = document.createElement("span");
     s.className = "cm-task-wrap";
-    s.innerHTML = `<span class="task-checkbox${this.checked ? " checked" : ""}"></span>`;
+    s.innerHTML = `<span class="task-checkbox${this.checked ? " checked" : ""}${this.later ? " later" : ""}"></span>`;
     return s;
   }
   ignoreEvent() { return false; }
@@ -117,6 +120,12 @@ class Table extends WidgetType {
   }
   ignoreEvent() { return true; }
 }
+
+// 나중 할일 `- [>]`: 점선 네모, 할일 수에 안 셈 (server.py count_tasks·app.js countTasks 와 같은 규칙)
+const LATER = ">";
+const LATER_RE = /^[ \t]+\[>\](?:[ \t]+|$)/;   // 목록 기호 바로 뒤
+
+const SUB_RE = /^-#[ \t]+/;   // 작은 설명 줄
 
 const hide = Decoration.replace({});
 const line = (cls, attrs) => Decoration.line({ class: cls, attributes: attrs });
@@ -293,7 +302,13 @@ function build(view) {
           const markNode = node.node.getChild("ListMark");
           const task = node.node.getChild("Task");
           const tm = task && task.getChild("TaskMarker");
-          if (markNode && tm) {
+          // 나중 할일 `- [>]`: 파서는 [ ]·[x] 만 할일로 알아서 글자로 직접 찾음
+          const later = markNode && !tm && doc.sliceString(markNode.to, l.to).match(LATER_RE);
+          if (later) {
+            const end = markNode.to + later[0].length;
+            decos.push(line("cm-task is-later").range(l.from));
+            if (!touched(markNode.from, end)) decos.push(Decoration.replace({ widget: new Checkbox(false, true) }).range(markNode.from, end));
+          } else if (markNode && tm) {
             const checked = doc.sliceString(tm.from + 1, tm.to - 1) !== " ";
             const end = doc.sliceString(tm.to, tm.to + 1) === " " ? tm.to + 1 : tm.to;
             decos.push(line("cm-task" + (checked ? " is-checked" : "")).range(l.from));
@@ -350,6 +365,12 @@ function build(view) {
       const l = doc.lineAt(p);
       p = l.to + 1;
       if (!l.text || inRanges(skip, l.from, l.to, true)) continue;
+      // `-# 글자` = 작은 설명 글자. 다른 편집기에선 그냥 글자 줄로 보여 깨지지 않음
+      const sub = l.text.match(SUB_RE);
+      if (sub) {
+        decos.push(line("cm-sub").range(l.from));
+        if (!touched(l.from, l.from + sub[0].length)) decos.push(hide.range(l.from, l.from + sub[0].length));
+      }
       for (const rule of OBS_INLINE) {
         rule.re.lastIndex = 0;
         let m;
@@ -438,7 +459,8 @@ function toggleTaskAt(view, pos) {
   const l = view.state.doc.lineAt(pos);
   const m = l.text.match(/^((?:[ \t]{0,3}>[ \t]?)*[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[)(.)\]/);
   if (!m) return false;
-  const at = l.from + m[1].length, checking = m[2] === " ";
+  // 나중 할일 `[>]` 도 누르면 바로 완료 (해제하면 `[ ]` = 오늘 할일)
+  const at = l.from + m[1].length, checking = m[2] === " " || m[2] === LATER;
   const changes = [{ from: at, to: at + 1, insert: checking ? "x" : " " }];
   // 날짜(🛫/📅) 붙은 할일: 체크 = 줄 끝(블록 id 앞)에 `✅ 오늘`, 해제 = ✅ 날짜 뺌 (이모지 날짜 형식, app.js toggleTaskLine 과 같은 규칙)
   for (const d of l.text.matchAll(/\s*✅️?\s*\d{4}-\d{2}-\d{2}/gu)) changes.push({ from: l.from + d.index, to: l.from + d.index + d[0].length, insert: "" });
@@ -451,11 +473,261 @@ function toggleTaskAt(view, pos) {
   return true;
 }
 
+// ------------------------------------------------------------ 서식 명령 (도구 막대·단축키·선택 감싸기)
+/** 인라인 서식: [기호, lezer 노드 이름]. 하이라이트는 확장 문법이라 노드가 없어 정규식으로 찾음 */
+const MARKS = {
+  bold: ["**", "StrongEmphasis"], italic: ["*", "Emphasis"], strike: ["~~", "Strikethrough"],
+  code: ["`", "InlineCode"], highlight: ["==", null],
+};
+
+/** pos 에서 dir(-1 왼쪽, 1 오른쪽) 으로 글자 ch 가 몇 개 이어지는지 */
+function runOf(doc, pos, dir, ch) {
+  let n = 0;
+  for (let p = dir < 0 ? pos - 1 : pos; p >= 0 && p < doc.length && doc.sliceString(p, p + 1) === ch; p += dir) n++;
+  return n;
+}
+/** 양쪽 기호 개수 b·a 가 서식 mk 로 감싼 모양인지. `*` 는 `**`(굵게) 와 섞이므로 홀수(1·3)만 기울임 */
+function wrapped(mk, b, a) {
+  if (b < mk.length || a < mk.length) return false;
+  return mk !== "*" || (b % 2 === 1 && a % 2 === 1);
+}
+/** 선택 r 을 둘러싼 같은 서식 범위 [from, to, 앞 기호 끝, 뒤 기호 시작] (없으면 null) */
+function enclosing(state, r, kind) {
+  const [mk, name] = MARKS[kind];
+  if (!name) {
+    const l = state.doc.lineAt(r.from);
+    for (const m of l.text.matchAll(/==(?=\S)(.+?)==/g)) {
+      const f = l.from + m.index, t = f + m[0].length;
+      if (f <= r.from && r.to <= t) return [f, t, f + mk.length, t - mk.length];
+    }
+    return null;
+  }
+  for (let n = syntaxTree(state).resolveInner(r.from, 1); n; n = n.parent) {
+    if (n.name !== name || n.to < r.to) continue;
+    const a = n.firstChild, b = n.lastChild;
+    if (!a || !b || a === b || !/Mark$/.test(a.name) || !/Mark$/.test(b.name)) return null;
+    return [n.from, n.to, a.to, b.from];
+  }
+  return null;
+}
+
+/** 굵게·기울임 등 켜고 끄기: 선택 바깥·안쪽 끝에 기호가 있거나 커서가 그 서식 안이면 풂, 아니면 감쌈 (빈 선택 = 기호 쌍 사이에 커서) */
+function toggleMark(view, kind) {
+  const { state } = view, doc = state.doc, mk = MARKS[kind][0], n = mk.length, ch = mk[0];
+  const strip = (r, cuts) => { const cs = state.changes(cuts); return { changes: cs, range: r.map(cs) }; };
+  view.dispatch(state.changeByRange((r) => {
+    if (wrapped(mk, runOf(doc, r.from, -1, ch), runOf(doc, r.to, 1, ch)))
+      return strip(r, [{ from: r.from - n, to: r.from }, { from: r.to, to: r.to + n }]);
+    const text = doc.sliceString(r.from, r.to);
+    if (text.length > 2 * n && wrapped(mk, runOf(doc, r.from, 1, ch), runOf(doc, r.to, -1, ch)))
+      return strip(r, [{ from: r.from, to: r.from + n }, { from: r.to - n, to: r.to }]);
+    const enc = enclosing(state, r, kind);
+    if (enc) return strip(r, [{ from: enc[0], to: enc[2] }, { from: enc[3], to: enc[1] }]);
+    return {
+      changes: [{ from: r.from, insert: mk }, { from: r.to, insert: mk }],
+      range: EditorSelection.range(r.anchor + n, r.head + n),
+    };
+  }), { userEvent: "input.format", scrollIntoView: true });
+  return true;
+}
+
+/** 링크: 선택 글자 → [글자](|), 선택이 주소면 [|](주소), 빈 선택 → [|]() */
+function insertLink(view) {
+  const { state } = view;
+  view.dispatch(state.changeByRange((r) => {
+    const text = state.doc.sliceString(r.from, r.to);
+    const url = /^(https?:\/\/|www\.)\S+$/.test(text);
+    const insert = url ? `[](${text})` : `[${text}]()`;
+    const at = url || !text ? r.from + 1 : r.from + text.length + 3;
+    return { changes: { from: r.from, to: r.to, insert }, range: EditorSelection.cursor(at) };
+  }), { userEvent: "input.format", scrollIntoView: true });
+  return true;
+}
+
+/** 선택이 걸친 줄 번호들 (선택 끝이 줄 맨 앞이면 그 줄은 뺌) */
+function selectedLines(state) {
+  const out = new Set();
+  for (const r of state.selection.ranges) {
+    const a = state.doc.lineAt(r.from).number;
+    let b = state.doc.lineAt(r.to).number;
+    if (b > a && state.doc.line(b).from === r.to) b--;
+    for (let k = a; k <= b; k++) out.add(k);
+  }
+  return [...out].sort((x, y) => x - y).map((k) => state.doc.line(k));
+}
+
+/** 줄 머리: 1 들여쓰기, 2 목록 기호(뒤 공백 포함), 3 체크 칸 글자 */
+const HEAD_RE = /^([ \t]*)(?:((?:[-*+]|\d+[.)])[ \t]+)(?:\[(.)\](?:[ \t]+|$))?)?/;
+
+/**
+ * 줄마다 머리를 바꿈: fn(줄 머리 match, 몇 번째 줄, 모두 같은 모양인지 all) → 새 머리 (undefined = 그대로).
+ * test(match) = 이미 그 모양인지 → 모든 줄이 그렇면 all = true (끄기)
+ */
+function editHeads(view, test, fn) {
+  const { state } = view, lines = selectedLines(state);
+  const ms = lines.map((l) => l.text.match(HEAD_RE));
+  const all = ms.every(test);
+  const changes = [];
+  lines.forEach((l, i) => {
+    const insert = fn(ms[i], i, all, l.text);
+    if (insert !== undefined && insert !== ms[i][0]) changes.push({ from: l.from, to: l.from + ms[i][0].length, insert });
+  });
+  if (!changes.length) return true;
+  const cs = state.changes(changes);
+  // 빈 줄·줄 맨 앞 커서도 새 머리 뒤로 (assoc 1)
+  view.dispatch({ changes: cs, selection: state.selection.map(cs, 1), userEvent: "input.format", scrollIntoView: true });
+  return true;
+}
+const bulletOf = (m) => (m[2] && !/\d/.test(m[2]) ? m[2] : "- ");
+const markOf = (m) => m[2] || "- ";   // 할일 칸은 번호 목록에도 붙임 (번호 그대로)
+/** 목록·할일 모양 바꾸기. 모든 줄이 이미 그 모양이면 끔 (나중 할일을 끄면 오늘 할일 `[ ]` 로) */
+const LIST_CMDS = {
+  ul: [(m) => !!m[2] && !/\d/.test(m[2]) && m[3] === undefined, (m, i, all) => m[1] + (all ? "" : bulletOf(m))],
+  ol: [(m) => !!m[2] && /\d/.test(m[2]) && m[3] === undefined, (m, i, all) => m[1] + (all ? "" : `${i + 1}. `)],
+  task: [(m) => m[3] !== undefined && m[3] !== LATER,
+    (m, i, all) => m[1] + markOf(m) + (all ? "" : `[${m[3] !== undefined && m[3] !== LATER ? m[3] : " "}] `)],
+  later: [(m) => m[3] === LATER, (m, i, all) => m[1] + markOf(m) + (all ? "[ ] " : `[${LATER}] `)],
+};
+const listCmd = (kind) => (view) => editHeads(view, LIST_CMDS[kind][0], LIST_CMDS[kind][1]);
+
+/** 인용: 모든 줄이 `>` 로 시작하면 뺌, 아니면 붙임 */
+function toggleQuote(view) {
+  const { state } = view, lines = selectedLines(state);
+  const all = lines.every((l) => /^\s*>/.test(l.text));
+  const changes = lines.map((l) => {
+    if (!all) return { from: l.from, insert: "> " };
+    const m = l.text.match(/^(\s*)> ?/);
+    return { from: l.from + m[1].length, to: l.from + m[0].length };
+  });
+  const cs = state.changes(changes);
+  view.dispatch({ changes: cs, selection: state.selection.map(cs, 1), userEvent: "input.format" });
+  return true;
+}
+
+/** 제목: level 1~6 = 그 단계 (이미 그 단계면 끔), 0 = 첫 줄 기준으로 # → ## → ### → 없음 차례. 목록 기호는 뺌 */
+const setHeading = (level) => (view) => {
+  const { state } = view, lines = selectedLines(state);
+  const cur = headingLevel(lines[0].text);
+  const to = level ? (lines.every((l) => headingLevel(l.text) === level) ? 0 : level) : (cur >= 3 ? 0 : cur + 1);
+  const changes = lines.map((l) => {
+    const m = l.text.match(/^ {0,3}#{1,6}(?:[ \t]+|$)/) || l.text.match(HEAD_RE);
+    return { from: l.from, to: l.from + m[0].length, insert: to ? "#".repeat(to) + " " : "" };
+  });
+  const cs = state.changes(changes);
+  view.dispatch({ changes: cs, selection: state.selection.map(cs, 1), userEvent: "input.format", scrollIntoView: true });
+  return true;
+};
+
+/** 작은 설명 `-# `: 모든 줄이 이미 그렇면 뺌, 아니면 제목·목록 기호를 빼고 붙임 */
+function toggleSub(view) {
+  const { state } = view, lines = selectedLines(state);
+  const all = lines.every((l) => SUB_RE.test(l.text));
+  const changes = lines.map((l) => {
+    const m = all ? l.text.match(SUB_RE) : l.text.match(/^ {0,3}#{1,6}(?:[ \t]+|$)/) || l.text.match(SUB_RE) || l.text.match(HEAD_RE);
+    return { from: l.from, to: l.from + m[0].length, insert: all ? "" : "-# " };
+  });
+  const cs = state.changes(changes);
+  view.dispatch({ changes: cs, selection: state.selection.map(cs, 1), userEvent: "input.format" });
+  return true;
+}
+
+/** 가로줄: 빈 줄이면 그 자리에, 아니면 다음 줄에. 바로 위가 글자면 빈 줄을 띄움 (안 띄우면 위 줄이 제목이 됨) */
+function insertRule(view) {
+  const { state } = view, l = state.doc.lineAt(state.selection.main.head);
+  let from = l.to, insert = "\n\n---\n";
+  if (!l.text.trim()) {
+    from = l.from;
+    insert = (l.number > 1 && state.doc.line(l.number - 1).text.trim() ? "\n" : "") + "---\n";
+  }
+  view.dispatch({ changes: { from, to: from === l.from ? l.to : from, insert }, selection: { anchor: from + insert.length },
+    userEvent: "input.format", scrollIntoView: true });
+  return true;
+}
+
+/** Ctrl+Enter: 할일 줄이면 체크 켜고 끄기, 아니면 할일로 만듦 */
+function checkOrTask(view) {
+  const head = view.state.selection.main.head;
+  return toggleTaskAt(view, head) || listCmd("task")(view);
+}
+
+/** 나중 할일 줄에서 Enter = 다음 줄도 나중 할일, 빈 나중 할일에서 Enter = 목록 끝 (편집기 기본 이어 쓰기는 [ ]·[x] 만 앎) */
+function enterLater(view) {
+  const { state } = view, r = state.selection.main;
+  if (state.selection.ranges.length > 1 || !r.empty) return false;
+  const l = state.doc.lineAt(r.head);
+  const m = l.text.match(/^([ \t]*(?:>[ \t]?)*[ \t]*)([-*+]|(\d+)([.)]))([ \t]+)\[>\](?:[ \t]+|$)/);
+  if (!m || r.head - l.from < m[0].length) return false;
+  if (!l.text.slice(m[0].length).trim()) {
+    view.dispatch({ changes: { from: l.from, to: l.to }, userEvent: "delete" });
+    return true;
+  }
+  const mark = m[3] ? Number(m[3]) + 1 + m[4] : m[2];   // 번호 목록은 다음 번호
+  view.dispatch(state.replaceSelection("\n" + m[1] + mark + m[5] + "[>] "), { userEvent: "input", scrollIntoView: true });
+  return true;
+}
+
+/** 글자를 고른 채 기호를 치면 지우지 않고 감쌈: ** 두 번 = 굵게, == 두 번 = 하이라이트, [ 두 번 = 위키링크 */
+const WRAP = { "*": "*", _: "_", "=": "=", "~": "~", "`": "`", "[": "]" };
+const wrapInput = EditorView.inputHandler.of((view, from, to, text) => {
+  const close = WRAP[text];
+  if (!close || view.composing || view.state.selection.ranges.every((r) => r.empty)) return false;
+  view.dispatch(view.state.changeByRange((r) => (r.empty
+    ? { changes: { from: r.from, insert: text }, range: EditorSelection.cursor(r.from + 1) }
+    : { changes: [{ from: r.from, insert: text }, { from: r.to, insert: close }], range: EditorSelection.range(r.anchor + 1, r.head + 1) })),
+  { userEvent: "input.type" });
+  return true;
+});
+
+/** 도구 막대 단추 이름 → 명령 (app.js 의 data-cmd 와 같음) */
+const COMMANDS = {
+  bold: (v) => toggleMark(v, "bold"), italic: (v) => toggleMark(v, "italic"), strike: (v) => toggleMark(v, "strike"),
+  highlight: (v) => toggleMark(v, "highlight"), code: (v) => toggleMark(v, "code"), link: insertLink,
+  h1: setHeading(1), h2: setHeading(2), h3: setHeading(3), h4: setHeading(4), h5: setHeading(5), h6: setHeading(6),
+  sub: toggleSub, ul: listCmd("ul"), ol: listCmd("ol"), task: listCmd("task"), later: listCmd("later"),
+  quote: toggleQuote, hr: insertRule,
+};
+const FORMAT_KEYS = [
+  { key: "Mod-b", run: COMMANDS.bold },
+  { key: "Mod-i", run: COMMANDS.italic },
+  { key: "Mod-Shift-s", run: COMMANDS.strike },
+  { key: "Mod-Shift-h", run: COMMANDS.highlight },
+  { key: "Mod-e", run: COMMANDS.code },
+  { key: "Mod-k", run: COMMANDS.link },
+  { key: "Mod-1", run: setHeading(1) },
+  { key: "Mod-2", run: setHeading(2) },
+  { key: "Mod-3", run: setHeading(3) },
+  { key: "Mod-4", run: setHeading(4) },
+  { key: "Mod-5", run: setHeading(5) },
+  { key: "Mod-6", run: setHeading(6) },
+  { key: "Mod-Enter", run: checkOrTask },
+  { key: "Mod-Shift-Enter", run: COMMANDS.later },
+];
+
 // ------------------------------------------------------------ 줄 손잡이 (노션 블록처럼 보이게: 줄 = 블록, 들여쓴 아래 줄 = 자식)
 const indentOf = (t) => { let w = 0; for (const c of t) { if (c === " ") w++; else if (c === "\t") w += 4; else break; } return w; };
 
-/** 줄 n(1부터)과 그 아래 더 들여쓴 줄들 → [첫 줄, 끝 줄] (빈 줄에서 끊음) */
+const headingLevel = (t) => { const m = t.match(/^ {0,3}(#{1,6})(?:[ \t]|$)/); return m ? m[1].length : 0; };
+const HR_RE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+const FENCE_RE = /^\s*(```|~~~)/;
+
+/**
+ * 줄 n(1부터)과 딸린 줄들 → [첫 줄, 끝 줄].
+ * 제목 줄 = 목차처럼 다음 같은·큰 제목이나 가로줄 앞까지 (제목만 따로 옮길 일은 드물어서). 끝 빈 줄은 두고 감
+ * 그 밖 = 아래 더 들여쓴 줄들 (빈 줄에서 끊음)
+ */
 function blockLines(doc, n) {
+  const h = headingLevel(doc.line(n).text);
+  if (h) {
+    let e = n, fence = false;
+    while (e < doc.lines) {
+      const t = doc.line(e + 1).text;
+      if (FENCE_RE.test(t)) fence = !fence;
+      else if (!fence && (HR_RE.test(t) || (headingLevel(t) && headingLevel(t) <= h))) break;
+      e++;
+    }
+    while (e > n && !doc.line(e).text.trim()) e--;
+    return [n, e];
+  }
   const base = indentOf(doc.line(n).text);
   let e = n;
   while (e < doc.lines) {
@@ -464,6 +736,26 @@ function blockLines(doc, n) {
     e++;
   }
   return [n, e];
+}
+
+/**
+ * h 단계 제목 묶음을 놓을 수 있는 자리 (줄 번호, lines+1 = 맨 끝): 같은·큰 제목 앞, 가로줄 앞뒤, 문서 맨 앞(머리말 뒤)·맨 끝.
+ * 일반 줄 사이나 작은 제목 앞에 놓으면 남의 묶음을 쪼개거나 뒤 작은 제목들을 제 묶음으로 빨아들임
+ */
+function sectionTargets(doc, h) {
+  const fm = frontmatterEnd(doc);
+  const first = fm > 0 ? doc.lineAt(fm).number + 1 : 1;
+  const out = new Set([first, doc.lines + 1]);
+  let fence = false;
+  for (let n = first; n <= doc.lines; n++) {
+    const t = doc.line(n).text;
+    if (FENCE_RE.test(t)) { fence = !fence; continue; }
+    if (fence) continue;
+    const k = headingLevel(t);
+    if (k && k <= h) out.add(n);
+    else if (HR_RE.test(t)) out.add(n).add(n + 1);
+  }
+  return [...out].filter((n) => n <= doc.lines + 1).sort((x, y) => x - y);
 }
 
 /** 줄 a~b 를 줄 to 앞으로 옮김 (to = 1..lines+1, lines+1 = 맨 끝). 제자리면 false */
@@ -495,7 +787,6 @@ function blockHandle(call) {
       this.mark = mk("cm-drop-mark");
       this.h = mk("cm-block-handle");
       this.h.draggable = true;
-      this.h.title = "끌어서 줄 옮기기 (할일은 달력 칸에 놓으면 날짜가 붙음)";
       this.h.innerHTML = DOTS;
       this.on = [
         [view.scrollDOM, "mousemove", (e) => this.hover(e)],
@@ -571,8 +862,9 @@ function blockHandle(call) {
     start(e) {
       const v = this.view, doc = v.state.doc;
       if (!this.line || this.line > doc.lines) { e.preventDefault(); return; }
-      const [a, b] = blockLines(doc, this.line);
-      this.drag = { a, b, to: 0, moved: false };
+      const [a, b] = blockLines(doc, this.line), h = headingLevel(doc.line(a).text);
+      // 제목 묶음은 제목 경계에만 놓임 (targets), 그 밖 줄은 아무 줄 사이
+      this.drag = { a, b, to: 0, moved: false, targets: h ? sectionTargets(doc, h) : null };
       call("onDragStart");
       const text = doc.sliceString(doc.line(a).from, doc.line(b).to);
       e.dataTransfer.effectAllowed = "copyMove";
@@ -590,7 +882,15 @@ function blockHandle(call) {
       e.dataTransfer.dropEffect = "move";
       const v = this.view, doc = v.state.doc, ln = this.lineAtY(e.clientY), blk = v.lineBlockAt(ln.from);
       const below = e.clientY - v.documentTop > blk.top + blk.height / 2;
-      const to = below ? ln.number + 1 : ln.number;
+      let to = below ? ln.number + 1 : ln.number;
+      const d = this.drag;
+      if (d.targets) {
+        // 마우스에서 가장 가까운 제목 경계로 붙임 (제 묶음 안쪽은 빼고, 제자리 a·b+1 은 둠 → 표시 없음)
+        const my = e.clientY - v.documentTop;
+        const yOf = (t) => (t <= doc.lines ? v.lineBlockAt(doc.line(t).from).top : v.lineBlockAt(doc.line(doc.lines).from).bottom);
+        to = d.targets.filter((t) => t <= d.a || t > d.b)
+          .reduce((best, t) => (Math.abs(yOf(t) - my) < Math.abs(yOf(best) - my) ? t : best));
+      }
       this.drag.to = to;
       const ok = !(to >= this.drag.a && to <= this.drag.b + 1);
       const y = to <= doc.lines ? v.lineBlockAt(doc.line(to).from).top : v.lineBlockAt(doc.line(doc.lines).from).bottom;
@@ -646,7 +946,10 @@ function create(parent, opts) {
     markdown({ base: markdownLanguage }),
     ind.of(indentUnit.of(detectIndent(text))),
     EditorState.tabSize.of(4),
+    Prec.highest(keymap.of([{ key: "Enter", run: enterLater }])),   // 마크다운 기본 Enter(Prec.high) 보다 먼저
+    wrapInput,
     keymap.of([
+      ...FORMAT_KEYS,
       { key: "Mod-s", run: () => { call("onSave"); return true; } },
       { key: "Escape", run: (v) => { v.contentDOM.blur(); return true; } },
       { key: "Tab", run: tab, shift: indentLess },
@@ -718,6 +1021,13 @@ function create(parent, opts) {
       view.focus();
     },
     blur() { view.contentDOM.blur(); },
+    /** 도구 막대 명령 (COMMANDS 이름). 읽기 전용이면 안 함 */
+    command(name) {
+      if (readOnly || !COMMANDS[name]) return false;
+      COMMANDS[name](view);
+      view.focus();
+      return true;
+    },
     /** n번째 줄(0부터)을 강조하고 가운데로 스크롤. null = 강조 풀기 */
     highlightLine(n) {
       if (n == null) { if (view.state.field(hlField).size) view.dispatch({ effects: setHl.of(null) }); return; }

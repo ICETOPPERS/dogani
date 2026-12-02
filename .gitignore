@@ -6,7 +6,7 @@ dist/
 node_modules/
 
 # 개인 자료 (공개 금지)
-ref/
+.trash/
 CLAUDE.md
 TECHDEBT.md
 .claude/

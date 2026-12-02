@@ -153,7 +153,6 @@
       const b = document.createElement("button");
       b.className = "space-tab" + (state.space && sp.key === state.space.key ? " active" : "");
       b.textContent = sp.name;
-      b.title = sp.server || "";
       b.addEventListener("click", () => {
         if (bridge && !(state.space && sp.key === state.space.key)) bridge.selectSpace(sp.key);
       });
@@ -283,7 +282,7 @@
     const list = schedSpaces();
     box.hidden = !list.length;
     box.innerHTML = list.map((sp) => `<label><input type="checkbox" data-key="${esc(sp.key)}"${state.calHidden.has(sp.key) ? "" : " checked"}>` +
-      `<span class="chip-t" title="${esc(sp.name)}">${esc(sp.name)}</span></label>`).join("");
+      `<span class="chip-t">${esc(sp.name)}</span></label>`).join("");
   }
 
   // ------------------------------------------------------------ 태그 필터 (숨긴 태그 = calHidden 안의 "#태그", "#" = 태그 없는 일정)
@@ -348,14 +347,14 @@
       `${GROUP_ICON}<span class="chip-t">${esc(g)}</span></label>`).join("");
     box.hidden = !ms.length && !state.calHidden.has(NO_MEMBER);
     box.innerHTML = ms.map((m) => `<label${real.includes(m) ? ' class="mem-real"' : ""}><input type="checkbox" data-mem="${esc(m)}"${state.calHidden.has(memKey(m)) ? "" : " checked"}>` +
-      `${PERSON_ICON}<span class="chip-t" title="${esc(m)}">${esc(m)}${meMark(m)}</span></label>`).join("") +
+      `${PERSON_ICON}<span class="chip-t">${esc(m)}${meMark(m)}</span></label>`).join("") +
       `<label class="no-tag"><input type="checkbox" data-mem=""${state.calHidden.has(NO_MEMBER) ? "" : " checked"}>멤버 없는 일정</label>`;
   }
   function renderTagFilter() {
     const box = $("cal-tags"), tags = shownTags();
     box.hidden = !tags.length && !state.calHidden.has(NO_TAG);
     box.innerHTML = tags.map((t) => `<label class="tag-chip" style="--tc:${tagColor(t)}"><input type="checkbox" data-tag="${esc(t)}"${state.calHidden.has("#" + t) ? "" : " checked"}>` +
-      `<span class="chip-t" title="${esc(t)}">${esc(t)}</span></label>`).join("") +
+      `<span class="chip-t">${esc(t)}</span></label>`).join("") +
       `<label class="no-tag"><input type="checkbox" data-tag=""${state.calHidden.has(NO_TAG) ? "" : " checked"}>태그 없는 일정</label>`;
   }
 
@@ -446,6 +445,7 @@
     host.className = "lp-host";
     let chain = Promise.resolve(true);
     let timer = null;
+    const syncTools = () => { if (o.tools) o.tools.hidden = !canType(); };   // 쓸 수 있을 때만 서식 도구 막대
 
     function show(text, keepScroll) {
       if (!p.editor) {
@@ -482,6 +482,7 @@
         p.editor.setDoc(text, keepScroll);
       }
       p.editor.setReadOnly(!canType());
+      syncTools();
       o.body.classList.add("has-editor");
       // 이미 붙어 있으면 다시 붙이지 않음 (뗐다 붙이면 스크롤이 맨 위로)
       if (host.parentNode !== o.body || o.body.childNodes.length !== 1) o.body.replaceChildren(host);
@@ -711,7 +712,18 @@
       return true;
     };
 
-    p.setReadOnly = (r) => { if (p.editor) p.editor.setReadOnly(r); };
+    p.setReadOnly = (r) => { syncTools(); if (p.editor) p.editor.setReadOnly(r); };
+
+    /** 서식 도구 막대 단추: 편집기 선택에 서식. 노트가 아직 없으면 빈 노트로 시작한 뒤 */
+    p.command = (name) => {
+      if (!canType() || (!p.lines && !p.startBlank())) return;
+      p.editor.command(name);
+    };
+    if (o.tools) {
+      // 누를 때 편집기 포커스·선택을 뺏지 않게 mousedown 기본 동작을 막음
+      o.tools.addEventListener("mousedown", (e) => e.preventDefault());
+      o.tools.addEventListener("click", (e) => { const b = e.target.closest("[data-cmd]"); if (b) p.command(b.dataset.cmd); });
+    }
 
     o.body.addEventListener("click", (e) => {
       const copy = e.target.closest(".copy-prev");
@@ -725,6 +737,7 @@
   const note = DocPane({
     body: $("note-body"),
     footer: $("note-footer"),
+    tools: $("note-tools"),
     progress: true,
     key: () => state.base + "|" + state.noteDate,
     fetch: (key, base) => api(`/note?date=${key.split("|").pop()}`, undefined, base),
@@ -760,7 +773,9 @@
     // 노트(할일) 창은 지금 탭의 스페이스 일정만 보여 줌 (달력은 보이는 스페이스를 모두 합침)
     const key = state.space && state.space.key;
     const own = (state.schedItems || []).filter((ev) => (ev.spaces || []).includes(key));
-    const html = CAL.dayEvents(state.noteDate, CAL.index(own));
+    const idx = CAL.index(own);
+    state.noteSched = idx.list;   // 칩 data-k → 일정 (정보 카드용)
+    const html = CAL.dayEvents(state.noteDate, idx);
     row.innerHTML = html;
     row.hidden = !html;
   }
@@ -798,7 +813,7 @@
     for (const line of lines) {
       if (/^\s*(```|~~~)/.test(line)) { fence = !fence; continue; }
       const m = !fence && line.match(/^\s*(?:[-*+]|\d+[.)])\s+\[(.)\]/);
-      if (m) { total++; if (m[1] !== " ") done++; }
+      if (m && m[1] !== ">") { total++; if (m[1] !== " ") done++; }   // [>] 나중 할일은 안 셈 (server.py count_tasks 와 같음)
     }
     return [done, total];
   }
@@ -908,10 +923,17 @@
       } else if (bridge) bridge.openTask(ev.task.note, ev.task.line, ev.task.raw);   // 할일 창에서 그 줄로 가서 강조
       return;
     }
-    // 일정 클릭 = 수정 팝업 (읽기 전용이면 그냥 노트 열기)
-    if (ev && canEdit(ev)) { evAdd.open("", "", e.clientX, e.clientY, ev); return; }
+    // 일정 클릭 = 고르기 (Ctrl+클릭 = 더하기/빼기). 고른 뒤 Ctrl+C·Delete·Enter 로 이어 씀. 수정은 우클릭
+    if (ev) {
+      const k = e.target.closest(".ev[data-k]").dataset.k;
+      if (e.ctrlKey) { if (evSel.has(k)) evSel.delete(k); else evSel.add(k); }
+      else { evSel.clear(); evSel.add(k); }
+      markEvSel();
+      return;
+    }
     const cell = e.target.closest(".cal-day");
     if (!cell) return;
+    clearEvSel();
     state.noteDate = cell.dataset.date;
     for (const c of $("cal-grid").querySelectorAll(".cal-day.selected")) c.classList.remove("selected");
     cell.classList.add("selected");
@@ -983,7 +1005,7 @@
   const TASK_DONE_RE = /\s*✅️?\s*\d{4}-\d{2}-\d{2}/gu;
   /** 체크 ↔ 해제. 날짜(🛫/📅) 붙은 할일이면 체크할 때 `✅ 오늘` 을 줄 끝(블록 id 앞)에, 해제하면 뺌 (편집기 toggleTaskAt 와 같은 규칙) */
   function toggleTaskLine(l) {
-    const checking = (l.match(TASK_BOX_RE) || [])[2] === " ";
+    const box = (l.match(TASK_BOX_RE) || [])[2], checking = box === " " || box === ">";   // 나중 할일도 누르면 완료
     l = l.replace(TASK_BOX_RE, (_, a, c, b) => a + (checking ? "x" : " ") + b).replace(TASK_DONE_RE, "");
     if (!checking || !taskDatesOf(l)) return l;
     const m = l.trimEnd().match(/\s\^[\w-]+$/), body = l.trimEnd();
@@ -1162,7 +1184,7 @@
       const keys = ev ? ev.spaces || [] : [state.space && state.space.key];
       // 숨긴(체크 끈) 스페이스도 고를 수 있게 모두 띄움 (흐리게 표시)
       // 연결 안 된 스페이스는 흐리게·못 고름 (툴팁으로 이유)
-      $("ev-add-spaces").innerHTML = schedSpaces().map((sp) => `<label title="${sp.kind === "me" ? "내 PC" : "다른 PC"}${spOnline(sp) ? "" : " · 연결되지 않았습니다"}${state.calHidden.has(sp.key) ? " · 달력에서 숨겼습니다" : ""}"${state.calHidden.has(sp.key) || !spOnline(sp) ? ' class="sp-hidden"' : ""}>` +
+      $("ev-add-spaces").innerHTML = schedSpaces().map((sp) => `<label${state.calHidden.has(sp.key) || !spOnline(sp) ? ' class="sp-hidden"' : ""}>` +
         `<input type="checkbox" data-key="${esc(sp.key)}"${keys.includes(sp.key) ? " checked" : ""}${state.roSpaces.has(sp.key) || !spOnline(sp) ? " disabled" : ""}>${esc(sp.name)}</label>`).join("");
       $("ev-add-del").hidden = !ev;
       $("ev-add-ok").textContent = ev ? "저장" : "추가";
@@ -1196,8 +1218,6 @@
       this.kind = kind;
       $("ev-add").dataset.kind = kind;
       for (const b of $("ev-add-seg").querySelectorAll("button")) b.classList.toggle("on", b.dataset.kind === kind);
-      $("ev-add-start").title = kind === "span" ? "비우면 시작 미정 (마감만 있을 때)" : "시작 날짜";
-      $("ev-add-end").title = kind === "span" ? "비우면 끝 미정" : "비우면 하루";
       this.update();
     },
     /** [시작, 끝] — 일정은 끝을 비우면 하루, 기간은 비운 쪽이 미정("") */
@@ -1285,10 +1305,12 @@
   // 날짜 고르기: 칸을 드래그(왼쪽·오른쪽 버튼)해서 기간 선택, 우클릭만 하면 그 하루
   // 일정 위에서 왼쪽 드래그 = 날짜 옮기기 (띠는 여러 칸에 걸쳐 있어서 칸은 마우스 위치로 찾음)
   let drag = null, dragged = false, move = null;
-  function markRange(r) {
+  /** 칸 강조. 범위를 여러 개 받음 (Ctrl+끌기 복사 = 원본 칸과 복사될 칸 둘 다) */
+  function markRange(...rs) {
+    rs = rs.filter(Boolean);
     for (const c of $("cal-grid").querySelectorAll(".cal-day")) {
       const d = c.dataset.date;
-      c.classList.toggle("range-sel", !!r && d >= r[0] && d <= r[1]);
+      c.classList.toggle("range-sel", rs.some((r) => d >= r[0] && d <= r[1]));
     }
   }
   // 칸 위치는 누를 때 한 번만 잼 (끄는 동안 mousemove 마다 42칸 레이아웃을 읽지 않게)
@@ -1343,7 +1365,7 @@
   const setHov = (c) => { if (c !== hovCell) { if (hovCell) hovCell.classList.remove("hov"); if (c) c.classList.add("hov"); hovCell = c; } };
   $("cal-grid").addEventListener("mousemove", (e) => {
     const el = e.target.closest(".ev[data-k]"), cell = e.target.closest(".cal-day");
-    setHov(el ? null : cell);
+    setHov(el || (chipDrag && chipDrag.on) ? null : cell);   // 칩을 끄는 중엔 날짜 칸은 놓을 곳이 아니라 강조 안 함
     hoverEv = evOf(el);
     hoverDate = cell ? cell.dataset.date : null;
     // 가장자리 판정(레이아웃 읽기)은 쓰기 가능일 때만
@@ -1358,17 +1380,52 @@
     if (o.e) o.e = CAL.addDays(o.e, n);
     return writeEv(null, schedLine(o), (ev.spaces || []).filter((k) => canEdit({ spaces: [k] })));
   }
-  // 달력 창 단축키: Ctrl+C = 마우스 아래 일정 복사, Ctrl+V = 마우스 아래 칸에 붙여넣기, Ctrl+Z = 달력에서 한 마지막 변경 되돌리기
+  // 달력 창 단축키: Ctrl+C = 고른 일정(없으면 마우스 아래) 복사, Ctrl+V = 마우스 아래 칸(없으면 고른 날)에 붙여넣기,
+  // Ctrl+Z = 달력에서 한 마지막 변경 되돌리기, Delete = 고른 일정 삭제, Enter = 고른 일정 하나 수정
   document.addEventListener("keydown", (e) => {
-    if (state.mode !== "cal" || !e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (state.mode !== "cal" || e.shiftKey || e.altKey) return;
     if (e.target.closest && e.target.closest("input, textarea, select, [contenteditable], #ev-add")) return;
     const k = e.key.toLowerCase();
-    if (k === "c" && hoverEv && !hoverEv.task) { clip = hoverEv; e.preventDefault(); }
-    else if (k === "v" && clip && hoverDate && state.writable) {
+    if (!e.ctrlKey) {
+      const evs = selEvs().filter((ev) => !ev.task);
+      if (k === "delete" && evs.length && state.writable) { e.preventDefault(); deleteEvs(evs); }
+      else if (k === "enter" && evs.length === 1 && canEdit(evs[0])) {
+        const el = $("cal-grid").querySelector(`.ev.ev-sel[data-k]`);
+        const r = el ? el.getBoundingClientRect() : { left: innerWidth / 2, bottom: innerHeight / 2 };
+        e.preventDefault();
+        evAdd.close();
+        evAdd.open("", "", r.left, r.bottom, evs[0]);
+      }
+      return;
+    }
+    if (k === "c") {
+      const evs = selEvs().filter((ev) => !ev.task);
+      const got = evs.length ? evs : hoverEv && !hoverEv.task ? [hoverEv] : [];
+      if (got.length) { clip = got; e.preventDefault(); }
+    } else if (k === "v" && clip && (hoverDate || state.noteDate) && state.writable) {
       e.preventDefault();
-      copyEvTo(clip, hoverDate).catch((err) => alert("붙여넣기 실패: " + (err.message || err)));
+      pasteEvs(clip, hoverDate || state.noteDate).catch((err) => alert("붙여넣기 실패: " + (err.message || err)));
     } else if (k === "z" && state.writable) { e.preventDefault(); undo.pop(); }
   });
+  /** 여러 일정 붙여넣기: 가장 이른 시작이 date 에 오게, 서로 날짜 간격은 그대로 */
+  async function pasteEvs(evs, date) {
+    const base = evs.map((ev) => ev.start).sort()[0];
+    for (const ev of evs) await copyEvTo(ev, CAL.addDays(date, dayDiff(base, ev.start)));
+  }
+  /** 고른 일정 삭제 (확인 후). 일부 실패는 모아 한 번에 알림 */
+  async function deleteEvs(evs) {
+    evs = evs.filter(canEdit);
+    if (!evs.length) return;
+    const what = evs.length === 1 ? `'${evs[0].title}' 일정을` : `고른 일정 ${evs.length}개를`;
+    if (!confirm(`${what} 삭제할까요?
+여러 스페이스에 있으면 모두에서 삭제됩니다.`)) return;
+    clearEvSel();
+    const errs = [];
+    for (const ev of evs) {
+      try { await writeEv(ev, null, []); } catch (err) { errs.push(`${ev.title}: ${err.message || err}`); }
+    }
+    if (errs.length) alert("일정을 삭제하지 못했습니다.\n" + errs.join("\n"));
+  }
   $("cal-grid").addEventListener("mousedown", (e) => {
     dragged = false;
     measureCells();
@@ -1421,14 +1478,21 @@
   document.addEventListener("mousemove", (e) => {
     if (!move) return;
     const c = cellAt(e.clientX, e.clientY);
-    if (!c || c.dataset.date === move.to) return;
+    if (!c || (c.dataset.date === move.to && e.ctrlKey === move.ctrl)) return;
     move.to = c.dataset.date;
-    const n = dayDiff(move.from, move.to);
-    move.el.classList.toggle("moving", n !== 0);
-    if (move.deco) return markRange(n ? [move.to, move.to] : null);
-    document.body.classList.toggle("cal-copying", n !== 0 && move.mode === "move" && e.ctrlKey && !move.ev.task);
-    markRange(n ? dragRange(move.ev, move.mode, n) : null);
+    showMove(e.ctrlKey);
   });
+  /** 끄는 중 표시. Ctrl = 복사: 커서는 그대로(move) 두고 원본 칸도 같이 강조, 원본은 흐리게 하지 않음 */
+  function showMove(ctrl) {
+    move.ctrl = ctrl;
+    const n = dayDiff(move.from, move.to);
+    if (move.deco) { move.el.classList.toggle("moving", n !== 0); return markRange(n ? [move.to, move.to] : null); }
+    const copy = n !== 0 && ctrl && move.mode === "move" && !move.ev.task;
+    move.el.classList.toggle("moving", n !== 0 && !copy);
+    markRange(n ? dragRange(move.ev, move.mode, n) : null, copy ? [move.ev.start, move.ev.end || move.ev.start] : null);
+  }
+  // 끄는 도중 Ctrl 을 누르거나 떼도 바로 옮기기↔복사 표시가 바뀌게
+  for (const t of ["keydown", "keyup"]) document.addEventListener(t, (e) => { if (move && e.key === "Control") showMove(e.ctrlKey); });
   $("cal-grid").addEventListener("mouseover", (e) => {
     const cell = drag && e.target.closest(".cal-day");
     if (!cell || cell.dataset.date === drag.to) return;
@@ -1441,7 +1505,7 @@
       move = null;
       cellRects = null;
       m.el.classList.remove("moving");
-      document.body.classList.remove("cal-resizing", "cal-copying", "cal-grabbing");
+      document.body.classList.remove("cal-resizing", "cal-grabbing");
       markRange(null);
       if (!n) return;  // 제자리 = 클릭 (수정 팝업은 click 에서)
       dragged = true;
@@ -1699,6 +1763,8 @@
       if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) < 5) return;
       d.items = d.c.lab.classList.contains("chip-sel") ? chipSel().map(chipOf).filter(Boolean) : [d.c];
       d.on = true;
+      document.body.classList.add("chip-dragging");   // 놓을 수 있는 곳(.drop-on)만 강조: 칸·일정·칩 hover 강조 끔
+      setHov(null);
       tipClear(); tagHover(null); clearChipMarks();
       d.ghost = document.createElement("div");
       d.ghost.className = "cal-spaces cal-tags chip-ghost";
@@ -1716,6 +1782,7 @@
     chipDrag = null;
     if (!d || !d.on) return;
     d.ghost.remove();
+    document.body.classList.remove("chip-dragging");
     markDrop(null);
     chipDragged = true;
     setTimeout(() => { chipDragged = false; }, 0);
@@ -1730,21 +1797,7 @@
     if (evSel.has(k)) clearEvSel();
     addChipsToEvs(evs, d.items);
   });
-  // Ctrl+클릭 일정 = 고르기/풀기 (캡처 단계라 옮기기·수정 팝업보다 먼저 받고 막음)
-  let evSelClick = false;
-  $("cal-grid").addEventListener("mousedown", (e) => {
-    if (!e.ctrlKey || e.button !== 0) return;
-    const evEl = e.target.closest(".ev[data-k]"), ev = evOf(evEl);
-    if (!ev || ev.task || !state.writable || !canEdit(ev)) return;
-    e.preventDefault(); e.stopImmediatePropagation();
-    evSelClick = true;
-    const k = evEl.dataset.k;
-    if (evSel.has(k)) evSel.delete(k); else evSel.add(k);
-    markEvSel();
-  }, true);
-  $("cal-grid").addEventListener("click", (e) => {
-    if (evSelClick) { evSelClick = false; e.stopImmediatePropagation(); e.preventDefault(); }
-  }, true);
+  // 일정 고르기(클릭·Ctrl+클릭)는 위 cal-grid click 에서. Ctrl+끌기는 복사라 mousedown 에서 막지 않음
   function markEvSel() {
     for (const el of $("cal-grid").querySelectorAll(".ev[data-k]")) el.classList.toggle("ev-sel", evSel.has(el.dataset.k));
   }
@@ -1867,6 +1920,24 @@
     tagTip.style.left = Math.max(4, Math.min(r.left, innerWidth - w - 4)) + "px";
     tagTip.style.top = (down ? r.bottom + 4 : Math.max(4, r.top - 4 - h)) + "px";
   }
+  // 할일 창 일정 칩에 마우스 = 달력과 같은 정보 카드 (그 일정 하나, 칩 아래쪽에)
+  $("note-sched").addEventListener("mouseover", (e) => {
+    const el = e.target.closest(".ev[data-k]"), ev = el && (state.noteSched || [])[Number(el.dataset.k)];
+    if (!ev) return;
+    clearTimeout(tipShow); clearTimeout(tipHide);
+    tipEl = "note:" + el.dataset.k;
+    tagTip.innerHTML = `<div class="tc-card">${CAL.eventCard(ev, tagColor)}</div>`;
+    tagTip.hidden = false;
+    tagTip.scrollTop = 0;
+    const r = el.getBoundingClientRect(), below = innerHeight - r.bottom - 8;
+    tagTip.style.maxHeight = Math.max(80, below) + "px";
+    tagTip.style.left = Math.max(4, Math.min(r.left, innerWidth - tagTip.offsetWidth - 4)) + "px";
+    tagTip.style.top = r.bottom + 4 + "px";
+  });
+  $("note-sched").addEventListener("mouseout", (e) => {
+    const to = e.relatedTarget && e.relatedTarget.closest ? e.relatedTarget.closest(".ev[data-k]") : null;
+    if (e.target.closest(".ev[data-k]") && !to) tipClear();
+  });
   // 멤버 그룹 칩에 마우스 = 일정 카드와 같은 카드로 구성원·권한 (윈도우 title 툴팁은 투명 웹뷰 창에서 안 뜸)
   $("cal-groups").addEventListener("mouseover", (e) => {
     const lab = e.target.closest("label.mem-group"), inp = lab && lab.querySelector("input[data-mem]");
@@ -1905,7 +1976,7 @@
   }
   const tipLater = (ms) => { clearTimeout(tipHide); tipHide = setTimeout(tipClear, ms); };
   $("cal-grid").addEventListener("mousemove", (e) => {
-    if (move || drag) return tipClear();
+    if (move || drag || (chipDrag && chipDrag.on)) return tipClear();
     const x = e.clientX, y = e.clientY;
     clearTimeout(tipShow);
     // 카드 쪽으로 가는 중 = 유지. 그 자리에 멈추면 0.3초 뒤 닫힘

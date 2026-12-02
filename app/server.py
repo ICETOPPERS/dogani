@@ -50,6 +50,7 @@ USER_HEADER = "X-dogani-User"     # 표시 이름 (URL 인코딩)
 OWNER_HEADER = "X-dogani-Owner"
 CLIENT_KEY = "dogani-client-v1"
 TASK_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\[(.)\]")
+LATER = ">"   # 나중 할일 `- [>]`: 할일 수에 안 세고 완료도 아님
 FENCE_RE = re.compile(r"^\s*(```|~~~)")
 WEEKDAYS = "월화수목금토일"
 MAX_NOTE_BYTES = 2 * 1024 * 1024
@@ -81,7 +82,8 @@ def atomic_write(path, content):
 
 
 def count_tasks(text):
-    """체크박스 항목 수(하위 항목 포함). 공백이 아닌 상태 문자는 모두 완료로 본다(`[/]`·`[-]` 같은 확장 표기 포함)."""
+    """체크박스 항목 수(하위 항목 포함). 공백이 아닌 상태 문자는 모두 완료로 본다(`[/]`·`[-]` 같은 확장 표기 포함).
+    `[>]` 는 나중 할일이라 세지 않음 (오늘 진행도에 넣으면 늘 덜 끝난 것처럼 보임)."""
     done = total = 0
     in_fence = False
     for line in text.splitlines():
@@ -91,7 +93,7 @@ def count_tasks(text):
         if in_fence:
             continue
         m = TASK_RE.match(line)
-        if m:
+        if m and m[1] != LATER:
             total += 1
             if m[1] != " ":
                 done += 1
@@ -127,13 +129,14 @@ def dated_tasks(text):
         if end < start:
             start, end = end, start
         # ✅ 완료 날짜: 체크된 줄만, 틀린 날짜는 없는 셈 (달력은 이 날에 그림)
-        done_on = TASK_DONE_RE.search(line) if m[1] != " " else None
+        done = m[1] not in (" ", LATER)
+        done_on = TASK_DONE_RE.search(line) if done else None
         try:
             done_on = done_on and dt.date.fromisoformat(done_on[1]).isoformat()
         except ValueError:
             done_on = None
         title = TASK_MARK_RE.sub("", TASK_DONE_RE.sub("", TASK_DATE_RE.sub("", TASK_HEAD_RE.sub("", line)))).strip()
-        out.append({"line": i, "raw": line.rstrip("\r"), "done": m[1] != " ", "done_on": done_on or None,
+        out.append({"line": i, "raw": line.rstrip("\r"), "done": done, "done_on": done_on or None,
                     "title": title or "(제목 없음)", "start": start, "end": end})
     return out
 

@@ -100,7 +100,7 @@
     const items = (idx && idx.slot[d]) || [];
     if (!items.length) return "";
     const html = items.map((x) => {
-      if (x.pub) return `<span class="hol pub" title="공휴일 · ${esc(x.title)}">${esc(x.title)}</span>`;
+      if (x.pub) return `<span class="hol pub">${esc(x.title)}</span>`;
       const who = x.members.length ? x.members.map((m) => "@" + m).join(" ") + " " : "";
       const cls = ["ev", "hol", x.off];
       return `<span ${evAttrs(x, cls)}>${esc(who + x.title)}</span>`;
@@ -348,7 +348,6 @@
         const mark = document.createElement("span");
         mark.className = "deco-more";
         mark.textContent = "✦";
-        mark.title = decos.map((el) => el.textContent).join("\n");
         at.after(mark);
         if (at.classList.contains("ev-more")) mark.style.left = at.offsetLeft + at.offsetWidth + 3 + "px";   // +N 배지 너비만큼
       }
@@ -361,7 +360,7 @@
     // 근태도 칩으로 (공휴일은 받은 것이라 뺌)
     const offs = ((idx && idx.slot[d]) || []).filter((x) => !x.pub);
     const evs = [...offs, ...((idx && idx.byDate[d]) || [])].filter((ev) => !(ev.task && ev.task.note === d));
-    return evs.map(chip).join("").replace(/ data-tip="/g, ' title="');   // 할일 창엔 미리보기 카드가 없어 기본 툴팁 유지
+    return evs.map(chip).join("");
   }
 
   // 필터(스페이스·태그·멤버) 자리: 위 ↔ 오른쪽 사이드바. 이 PC 에만 기억
@@ -371,7 +370,6 @@
     if (!view || !btn) return;
     const apply = (side) => {
       view.classList.toggle("cal-side", side);
-      btn.title = side ? "필터를 달력 위에 보기" : "필터를 오른쪽에 세로로 보기";
     };
     let side = Prefs.get("calSide") === true;
     apply(side);

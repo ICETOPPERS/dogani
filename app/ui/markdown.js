@@ -20,9 +20,9 @@
     s = esc(s);
 
     s = s.replace(/!\[\[([^\]]+?)\]\]/g, (_, target) =>
-      keep(`<span class="embed" title="${target}">${target.split("|")[0]}</span>`));
+      keep(`<span class="embed">${target.split("|")[0]}</span>`));
     s = s.replace(/\[\[([^\]|]+?)(?:\|([^\]]+?))?\]\]/g, (_, target, alias) =>
-      keep(`<span class="internal-link" title="${target}">${alias || target}</span>`));
+      keep(`<span class="internal-link">${alias || target}</span>`));
     s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, alt) =>
       keep(`<span class="embed">${alt || "이미지"}</span>`));
     s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, text, url) =>

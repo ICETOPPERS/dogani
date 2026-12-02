@@ -1,7 +1,9 @@
 /* ------------------------------------------------------------ theme */
 /* 색 칩·일정 블록 공용, 테마 무관 (DESIGN.md) */
 /* --row-h: 달력 한 줄(일정·장식·근태·기간 띠) 공통 높이 → 한 덩어리로 보이게 */
-:root { --row-h: calc(15px * var(--fz, 1)); --tint-bg: 28%; --tint-fg: 55%; --tint-line: 75%; --tint-radius: 4px; }
+:root { --row-h: calc(15px * var(--fz, 1)); --tint-bg: 28%; --tint-fg: 55%; --tint-line: 75%; --tint-radius: 4px;
+  /* 할일 창 머리 줄 간격 (DESIGN §9): 한 묶음 안(탭·진행 막대·도구 막대) / 묶음 사이(도구 막대 → 일정 칩) */
+  --gap-in: 4px; --gap-between: 10px; }
 /* 클릭 시 깨어나기 옵션: 잠듦이면 창 배경 알파에 --bg-sleep 배 */
 body { --bg-sleep: .3; --bg-k: 1; }
 body.asleep { --bg-k: var(--bg-sleep); }
@@ -149,13 +151,67 @@ body.writable .task-checkbox { cursor: pointer; }
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 14px 0;
+  padding: var(--gap-in) 14px 0;
   flex: none;
 }
 .progress { flex: 1; height: 4px; border-radius: 2px; background: var(--bg-hover); overflow: hidden; }
 .progress-bar { height: 100%; width: 0; background: var(--accent); }
 .progress-bar.done { background: var(--ok); }
 .progress-text { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+
+/* 서식 도구 막대 (진행 막대 밑). 단추 사이 틈도 손 커서 → 막대 폭은 단추만큼 (DESIGN §7) */
+/* 서식 도구 막대 (진행 막대 밑). 밑 가로줄로 머리(도구)와 문서(일정 칩·본문)를 가름.
+   단추·구분선은 손, 단추 사이 틈 없음 → 막대 안에서 커서가 안 바뀜 (DESIGN §7) */
+.md-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 2px 10px 0;
+  padding-bottom: var(--gap-in);
+  border-bottom: 1px solid var(--border);
+  flex: none;
+}
+.md-tools button, .md-sep { cursor: pointer; }
+.md-tools[hidden] { display: none; }
+.md-tools button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+.md-tools button:hover { background: var(--bg-hover); color: var(--text); }
+.md-tools i { font-family: Georgia, serif; }
+/* 제목 단추: 크기·굵기로 단계 구분. H4~H6 은 묶음에 마우스를 올릴 때만, 단계마다 옅게 (애니메이션 없음) */
+.md-hgroup { display: inline-flex; }
+.md-tools .md-h { width: 22px; font-weight: 700; }
+.md-tools .md-h[data-cmd="h1"] { font-size: 12.5px; }
+.md-tools .md-h[data-cmd="h2"] { font-size: 11px; }
+.md-tools .md-h[data-cmd="h3"] { font-size: 10px; font-weight: 600; }
+.md-tools .md-hx { display: none; font-size: 10px; font-weight: 600; }
+.md-more { display: inline-flex; }
+.md-tools .md-dots { width: 18px; }
+.md-more:hover .md-dots { display: none; }
+.md-more:hover .md-hx { display: inline-flex; }
+/* 펼친 H4~H6·sub: 투명도 대신 글자 크기만 한 단계씩 줄임 (배경이 비쳐도 읽히게 색은 다른 단추와 같게) */
+.md-tools .md-h[data-cmd="h5"] { font-size: 9.5px; }
+.md-tools .md-h[data-cmd="h6"] { font-size: 9px; }
+.md-tools .md-sub { width: 26px; font-size: 9px; font-weight: 500; }
+/* -# 작은 설명 줄 */
+.cm-sub { font-size: .8em; color: var(--text-muted); }
+.md-tools svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.md-tools svg .fill { fill: currentColor; stroke: none; }
+.md-tools svg .faint { opacity: .45; }
+.md-sep { width: 9px; height: 22px; background: linear-gradient(var(--border), var(--border)) center / 1px 14px no-repeat; }
 
 .view-footer {
   flex: none;
@@ -201,7 +257,9 @@ body.writable .task-checkbox { cursor: pointer; }
 /* 라이브 프리뷰 (editor.js 가 붙이는 cm-* 클래스) */
 .markdown-rendered { --ind: 1.6em; --mk: 1.6em; }
 .cm-h { font-weight: 700; line-height: 1.35; padding-top: .35em !important; padding-bottom: .15em !important; }   /* 밑 여백 살짝 */
-.cm-h1 { font-size: 1.55em; padding-bottom: .25em !important; border-bottom: 1px solid var(--border); }   /* 제목 1 밑 가로줄 (디자인) */
+/* 제목 1 밑 가로줄. 편집기 줄은 margin 을 못 쓰니(줄 높이 계산이 어긋남) 테두리 대신 배경 선을 줄 안에 그려 선 밑에도 여백을 둠 */
+.cm-h1 { font-size: 1.55em; padding-bottom: .55em !important;
+  background: linear-gradient(var(--border), var(--border)) no-repeat 0 calc(100% - .3em) / 100% 1px; }
 .cm-h2 { font-size: 1.35em; }
 .cm-h3 { font-size: 1.2em; }
 .cm-h4 { font-size: 1.1em; }
@@ -287,6 +345,7 @@ body.writable .task-checkbox { cursor: pointer; }
   border-radius: 4px;
 }
 .task-checkbox.checked { background: var(--accent); border-color: var(--accent); }
+.task-checkbox.later { border-style: dashed; border-color: var(--text-faint); opacity: .6; }   /* 나중 할일 [>]: 할일 수에 안 셈 */
 .task-checkbox.checked::after {
   content: "";
   position: absolute;
@@ -417,6 +476,8 @@ body.writable .cm-table-widget { cursor: text; }
 }
 .cal-day .slot > * + *::before { content: " · "; color: var(--sun); text-decoration: none; display: inline; }
 /* 날짜 옆 근태 = 일정 블록과 같은 높이·여백·모서리 (한 덩어리로 보이게). vertical-align: top = 날짜 숫자와 가운데 맞춤 */
+/* 공휴일(.pub)도 근태와 같은 상자 = 잠듦 밑판이 줄 높이만큼 */
+.cal-day .slot > .pub { display: inline-block; vertical-align: top; padding: 0 4px; border-radius: 4px; line-height: var(--row-h); }
 .cal-day .slot > .ev { display: inline-block; vertical-align: top; padding: 0 4px; margin: 0; background: none; border: 0; border-radius: 4px; font: inherit; line-height: var(--row-h); color: inherit; cursor: pointer; }   /* line-height 는 font 뒤 (font 가 되돌림) */
 .cal-day .slot > .leave { opacity: .85; font-weight: 500; }
 .cal-day .slot > .cancel { text-decoration: line-through; opacity: .5; }
@@ -583,15 +644,18 @@ body.asleep .cal-tags .tag-chip { background: transparent !important; }
 .ev.arrow.fade-out .ln:last-child { border-image: linear-gradient(270deg, transparent, var(--ev)) 1; }
 .ev.arrow .bar-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding-right: 2px; }  /* 기울어진 마지막 글자 안 잘리게 */
 .ev.arrow .bar-label::before { content: none !important; }
-/* 일정 마우스오버 = 클릭(수정)·드래그(옮기기) 가능 표시 */
+/* 일정 마우스오버 = 클릭(고르기)·드래그(옮기기) 가능 표시 */
 /* 커서는 윈도우 기본만 (grab 은 Chromium 자체 그림이라 크기가 다름): 가장자리 = 좌우 크기 조절 */
 body.writable .cal-grid .ev[data-k] { cursor: pointer; }   /* 윈도우 기본 손 커서 (grab 은 크롬 자체 그림이라 이질감) */
 body.cal-grabbing, body.cal-grabbing * { cursor: move !important; }
 body.writable .cal-grid .ev[data-k].edge, body.cal-resizing, body.cal-resizing * { cursor: ew-resize !important; }
-body.cal-copying, body.cal-copying * { cursor: copy !important; }
 body.writable .cal-grid .ev[data-k]:hover { filter: brightness(1.25); outline: 1px solid var(--ev); outline-offset: -1px; }
 body.writable .cal-grid .ev.arrow[data-k]:hover { outline: none; background: color-mix(in srgb, var(--ev) 15%, transparent); }
 .cal-day .ev.moving { opacity: .4; }
+/* 칩 끄는 중: 놓을 수 있는 곳(.drop-on)만 강조. 마우스 아래 일정·칩의 hover 강조는 끔 */
+body.chip-dragging .cal-grid .ev[data-k]:hover:not(.drop-on) { filter: none; outline: none; }
+body.chip-dragging .cal-grid .ev.arrow[data-k]:hover:not(.drop-on) { background: none; }
+body.chip-dragging #cal-spaces label:hover { background: none; color: inherit; }
 .ev.ev-more { background: none; color: var(--text-muted); padding: 0 2px; font-weight: 600; }
 .ev[hidden] { display: none; }
 /* 시간 있는 하루 일정: [15:00] 제목 — 시간만 종일 일정과 같은 반투명 네모, 제목은 그냥 글자 */
@@ -613,7 +677,8 @@ body.writable .cal-grid .ev.arrow[data-k]:hover { outline: none; background: col
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  margin: 8px 14px 0;
+  /* 일정 칩 = 문서 첫머리: 도구 막대 가로줄과 확실히 떨어지게 위아래를 더 띄움 */
+  margin: calc(var(--gap-in) * 2) 14px 0;
 }
 .sched-row[hidden] { display: none; }
 .sched-row .ev { font-size: 12px; line-height: 18px; padding: 0 6px; max-width: 100%; }
@@ -647,10 +712,10 @@ body.writable .cal-grid .ev.arrow[data-k]:hover { outline: none; background: col
 }
 .panel-bar .header-title { cursor: move; }
 .panel-bar .header-title.is-today { color: var(--accent); }
-#view-note .progress-row { padding: 8px 14px 2px; height: 18px; box-sizing: content-box; }   /* 할일 수 글자·노트가 없어도 높이 같게 */
-#view-note .progress-text { line-height: 18px; }
+#view-note .progress-row { padding: var(--gap-in) 14px 0; height: 16px; box-sizing: content-box; }   /* 할일 수 글자·노트가 없어도 높이 같게 */
+#view-note .progress-text { line-height: 16px; }
 .space-tabs[hidden] { display: none; }
-.space-tabs { display: flex; gap: 2px; padding: 6px 10px 0; flex: none; overflow-x: auto; scrollbar-width: none; }
+.space-tabs { display: flex; gap: 2px; padding: var(--gap-in) 10px 0; flex: none; overflow-x: auto; scrollbar-width: none; }
 .space-tab {
   flex: none; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   padding: 3px 10px; border: 0; border-radius: 6px; background: transparent;
@@ -660,7 +725,6 @@ body.writable .cal-grid .ev.arrow[data-k]:hover { outline: none; background: col
 .space-tab.active { background: var(--bg-hover); color: var(--text); font-weight: 600; }
 #view-note .progress-text:empty { display: none; }
 #view-note .panel-bar, #view-cal .panel-bar { padding-left: 6px; border-bottom: 1px solid var(--border); }
-#note-sched { margin-top: 2px; }
 
 /* 스페이스 표시: 일정 앞 색 막대 (스페이스가 둘 이상 보일 때만), 달력 위 스페이스 체크 */
 .cal-filters { display: flex; flex-direction: column; gap: 4px; padding: 4px 8px 0; }

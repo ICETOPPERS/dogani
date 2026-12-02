@@ -168,16 +168,16 @@ class NoteTest(unittest.TestCase):
             self.assertIsNone(nd(bad), bad)
 
     def test_count_tasks(self):
-        text = "- [ ] 가\n  - [x] 하위\n* [/] 진행\n1. [-] 취소\n- 그냥\n```\n- [ ] 코드 안\n```\n-[ ] 붙음\n"
-        self.assertEqual(server.count_tasks(text), (3, 4))   # 공백이 아닌 상태 문자는 모두 완료
-        self.assertEqual(server.count_tasks(""), (0, 0))
+        """공백이 아닌 상태 문자는 모두 완료, [>] 나중 할일은 안 셈 (정답은 JS countTasks 와 공용)"""
+        for c in SHARED["counts"]:
+            self.assertEqual(server.count_tasks(c["text"]), tuple(c["count"]), c["text"])
 
     def test_dated_tasks(self):
         text = ("- [ ] **보고** [[링크]] 🛫 2026-11-25 📅 2026-11-20\n"   # 거꾸로 = 바꿈
                 "- [x] 제출 📅 2026-11-21 ✅ 2026-11-20\r\n"
                 "- [x] 완료 날짜 틀림 📅 2026-11-22 ✅ 2026-13-01\n"
                 "- [ ] 완료 표시만 📅 2026-11-23 ✅ 2026-11-01\n"           # 체크 안 된 줄의 ✅ 는 없는 셈
-                "- [ ] 📅 2026-11-24\n"
+                "- [>] 📅 2026-11-24\n"                                  # 나중 할일 = 완료 아님
                 "- [ ] 틀린 날짜 📅 2026-02-30\n"
                 "- [ ] 날짜 없음\n"
                 "```\n- [ ] 코드 📅 2026-11-25\n```\n")
@@ -188,7 +188,7 @@ class NoteTest(unittest.TestCase):
         self.assertEqual((b["done"], b["done_on"], b["raw"], b["title"]), (True, "2026-11-20", "- [x] 제출 📅 2026-11-21 ✅ 2026-11-20", "제출"))
         self.assertIsNone(c["done_on"])
         self.assertIsNone(d["done_on"])
-        self.assertEqual(e["title"], "(제목 없음)")
+        self.assertEqual((e["title"], e["done"]), ("(제목 없음)", False))
 
 
 class HolidayCleanTest(unittest.TestCase):

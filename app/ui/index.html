@@ -10,15 +10,46 @@
     <section id="panel">
       <!-- 할일 창 -->
       <div id="view-note" class="view" hidden>
-        <div class="panel-bar" title="드래그해서 이동">
-          <button class="icon-btn" id="note-prev" title="이전 근무일">&#x2039;</button>
+        <div class="panel-bar">
+          <button class="icon-btn" id="note-prev">&#x2039;</button>
           <div class="header-title" id="note-title"></div>
-          <button class="icon-btn" id="note-next" title="다음 근무일">&#x203A;</button>
+          <button class="icon-btn" id="note-next">&#x203A;</button>
           <button class="text-btn" id="note-today">오늘</button>        </div>
         <div class="space-tabs" id="note-tabs" hidden></div>
         <div class="progress-row" id="note-progress">
           <div class="progress"><div class="progress-bar" id="note-bar"></div></div>
           <span class="progress-text" id="note-count"></span>
+        </div>
+        <!-- 서식 도구 막대: data-cmd = 편집기 명령 이름 (editor/src/main.js COMMANDS). 쓸 수 있을 때만 보임 -->
+        <div class="md-tools" id="note-tools" hidden>
+          <button data-cmd="bold"><b>B</b></button>
+          <button data-cmd="italic"><i>I</i></button>
+          <button data-cmd="strike"><s>S</s></button>
+          <button data-cmd="highlight"><svg viewBox="0 0 16 16"><path d="M9.5 2.5l4 4-6 6h-4v-4z"/><path d="M2 14.5h12"/></svg></button>
+          <button data-cmd="code"><svg viewBox="0 0 16 16"><path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5"/></svg></button>
+          <button data-cmd="link"><svg viewBox="0 0 16 16"><path d="M7 9a2.8 2.8 0 0 0 4 0l2-2a2.8 2.8 0 0 0-4-4l-.7.7M9 7a2.8 2.8 0 0 0-4 0l-2 2a2.8 2.8 0 0 0 4 4l.7-.7"/></svg></button>
+          <span class="md-sep"></span>
+          <button data-cmd="ul"><svg viewBox="0 0 16 16"><circle cx="3" cy="4.5" r="1" class="fill"/><circle cx="3" cy="11.5" r="1" class="fill"/><path d="M6.5 4.5h7.5M6.5 11.5h7.5"/></svg></button>
+          <button data-cmd="ol"><svg viewBox="0 0 16 16"><path d="M2.5 3l1-.5v4M6.5 4.5h7.5M6.5 11.5h7.5M2 9.8a1 1 0 0 1 2 .2L2 13h2"/></svg></button>
+          <button data-cmd="task"><svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/><path d="M5.3 8.2l1.9 1.9 3.6-3.8"/></svg></button>
+          <button data-cmd="later"><svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2.5" stroke-dasharray="2.2 1.8"/></svg></button>
+          <span class="md-sep"></span>
+          <button data-cmd="quote"><svg viewBox="0 0 16 16"><path d="M3 3v10M6.5 5h7.5M6.5 8h7.5M6.5 11h5"/></svg></button>
+          <button data-cmd="hr"><svg viewBox="0 0 16 16"><path d="M2 8h12"/><path d="M4 4.5h8M4 11.5h8" class="faint"/></svg></button>
+          <span class="md-sep"></span>
+          <!-- 제목: H1~H3 은 늘 보이고, … 에 마우스를 올리면 H4~H6·작은 설명(sub)이 점점 옅게 펼쳐짐 -->
+          <span class="md-hgroup">
+            <button data-cmd="h1" class="md-h">H1</button>
+            <button data-cmd="h2" class="md-h">H2</button>
+            <button data-cmd="h3" class="md-h">H3</button>
+            <span class="md-more">
+              <button class="md-dots" tabindex="-1">&#x22EF;</button>
+              <button data-cmd="h4" class="md-h md-hx">H4</button>
+              <button data-cmd="h5" class="md-h md-hx">H5</button>
+              <button data-cmd="h6" class="md-h md-hx">H6</button>
+              <button data-cmd="sub" class="md-h md-hx md-sub">sub</button>
+            </span>
+          </span>
         </div>
         <div class="sched-row" id="note-sched" hidden></div>
         <article id="note-body" class="markdown-rendered"></article>
@@ -27,14 +58,14 @@
 
       <!-- 달력 창 -->
       <div id="view-cal" class="view" hidden>
-        <div class="panel-bar" title="드래그해서 이동">
+        <div class="panel-bar">
           <div class="bar-side"></div>
           <div class="cal-nav">
-            <button class="icon-btn" id="cal-prev" title="이전 달">&#x2039;</button>
+            <button class="icon-btn" id="cal-prev">&#x2039;</button>
             <div class="header-title" id="cal-title"></div>
-            <button class="icon-btn" id="cal-next" title="다음 달">&#x203A;</button>
+            <button class="icon-btn" id="cal-next">&#x203A;</button>
           </div>
-          <div class="bar-side right"><button class="icon-btn" id="cal-layout" title="필터를 오른쪽에 세로로 보기"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="3" width="12" height="10" rx="2"/><path class="lay-top" d="M2 6.5h12"/><path class="lay-side" d="M10.5 3v10"/></svg></button></div>
+          <div class="bar-side right"><button class="icon-btn" id="cal-layout"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="3" width="12" height="10" rx="2"/><path class="lay-top" d="M2 6.5h12"/><path class="lay-side" d="M10.5 3v10"/></svg></button></div>
         </div>
         <div class="cal-main">
         <!-- 달력에 일정을 보일 스페이스 (체크 끄면 숨김, 할일 창 일정 줄도 같이) -->
@@ -50,25 +81,24 @@
         </div>
         <div id="cal-grid" class="cal-grid"></div>
         </div>
-        <div id="ev-tagtip" class="ev-tagtip" hidden></div>
         <footer class="view-footer" id="cal-footer"></footer>
         <form id="ev-add" class="ev-add" hidden autocomplete="off">
           <div class="seg-row" id="ev-add-seg">
           <div class="seg">
-            <button type="button" data-kind="event" title="하는 일: 회의·실사·발표 등 (여러 날이면 띠로 표시)">일정</button>
-            <button type="button" data-kind="span" title="이어지는 상태: 출장·교육·마감까지 등 (화살표로 표시)">기간</button>
+            <button type="button" data-kind="event">일정</button>
+            <button type="button" data-kind="span">기간</button>
           </div>
           <div class="seg">
-            <button type="button" data-kind="off" title="사람과 제목만: 연차·반차 등 (날짜 줄에 빨간 글자). 사람을 비우면 회사 휴무처럼 모두 쉬는 날">근태</button>
+            <button type="button" data-kind="off">근태</button>
           </div>
           </div>
           <input type="text" id="ev-add-name" class="ev-add-name" placeholder="제목" required>
           <div class="ev-add-opts not-off">
             <label><input type="checkbox" id="ev-add-bold">중요</label>
-            <label title="정확한 시각 모름, 그 사이 언젠가"><input type="checkbox" id="ev-add-about">애매함</label>
+            <label><input type="checkbox" id="ev-add-about">애매함</label>
           </div>
           <div class="ev-add-grid">
-            <span class="k" title="여러 개 고르면 각 스페이스 일정 파일에 같은 줄을 넣음">스페이스</span>
+            <span class="k">스페이스</span>
             <div class="v ev-add-opts" id="ev-add-spaces"></div>
             <span class="k">날짜</span>
             <div class="v">
@@ -81,7 +111,7 @@
             <span class="k k-top not-off">태그</span>
             <div class="v v-tags not-off"><input type="text" id="ev-add-tags" placeholder="쉼표로 구분  예) 과제, 교육">
               <div id="ev-add-tagpick" class="ev-add-tagpick" hidden></div></div>
-            <span class="k k-top" title="일정에 든 사람 (@이름). 만든 사람과 따로">멤버</span>
+            <span class="k k-top">멤버</span>
             <div class="v v-tags"><input type="text" id="ev-add-members" placeholder="쉼표로 구분  예) 홍길동, 김철수">
               <div id="ev-add-mempick" class="ev-add-tagpick" hidden></div></div>
             <span class="k not-off">장소</span>
@@ -100,6 +130,9 @@
           </div>
         </form>
       </div>
+
+      <!-- 일정 정보 카드: 달력 일정·할일 창 일정 칩 공용 -->
+      <div id="ev-tagtip" class="ev-tagtip" hidden></div>
 
       <!-- 가장자리 크기 조절 (네 변·네 모서리). data-e = Qt.Edge 비트: 위1 왼2 오4 아래8 -->
       <div class="rz" data-e="1"></div><div class="rz" data-e="8"></div>
