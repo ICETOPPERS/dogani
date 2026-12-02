@@ -561,7 +561,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/schedule" and method == "GET":
             return self._send_json({"events": team.with_authors(team.store.schedule(), mid), "writable": writable,
                                     "decos": team.with_authors(team.store.decorations(), mid),
-                                    # 날짜 붙은 할일은 주인 달력에만 (내 노트 할일은 남에게 보이지 않음)
+                                    # 날짜 붙은 할일은 주인 달력에만 (주인 개인 할 일이라 팀원 달력을 채우지 않게. 가림 장치는 아님: 노트 본문은 팀원도 읽음)
                                     "tasks": team.store.dated_tasks() if ctx.owner else [],
                                     "members": team.mention_names(mid),   # @멤버 칩 후보 (팀원·그룹·all, 이 팀원이 보는 이름)
                                     "groups": team.group_cards(mid)})  # 사이드바 멤버 그룹 칩 (구성원·권한 미리보기)

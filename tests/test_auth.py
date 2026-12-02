@@ -149,6 +149,26 @@ class SameNameTest(HostCase):
         self.host.update_profile(self.b, "다른이")
         self.assertIn(f"@홍길동#a1b2~{self.a}", stamp(self.host.owner_id, "261120, 반차, @홍길동#a1b2"))
 
+    def test_ambiguous_short_mark(self):
+        """같은 이름끼리 앞 4글자가 겹치면 '이름#4글자' 로는 ~id 를 붙이지 않음 (먼저 돈 사람에게 묶이지 않게)"""
+        self.add("a1b22222", "홍길동")
+        ids = self.host.member_ids(self.host.owner_id)
+        self.assertNotIn(team.name_key("홍길동#a1b2"), ids)
+        self.assertEqual(ids[team.name_key("홍길동#a1b22")], "a1b22222")
+
+    def test_idless_mention_is_first(self):
+        """~id 없는 예전 @이름 은 그 이름의 첫 팀원: 그 사람만 '나'(그냥 이름)로 보고, 다른 같은 이름 팀원은 구분 표시로 봄"""
+        evs = [{"members": ["홍길동"]}]
+        self.assertEqual(self.host.with_authors(evs, self.a)[0]["members"], ["홍길동"])
+        self.assertEqual(self.host.with_authors(evs, self.b)[0]["members"], ["홍길동#a1b2"])
+
+    def test_rename_to_taken(self):
+        """참여는 같은 이름을 받지만, 이름 바꾸기로 다른 팀원 이름을 쓰는 것은 거절 (자기 이름 그대로는 됨)"""
+        self.assertEqual(self.error(self.host.update_profile, self.b, "주인"), ("name_taken", 409))
+        self.add("c0c0c0c0", "다른이")
+        self.assertEqual(self.error(self.host.update_profile, "c0c0c0c0", "홍길동"), ("name_taken", 409))
+        self.host.update_profile(self.b, "홍길동")   # 이미 같은 이름(name_key)이면 띄어쓰기만 바꾸는 건 됨
+
 
 class TokenTest(HostCase):
     def test_bad_tokens(self):

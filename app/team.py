@@ -396,6 +396,10 @@ class TeamHost:
                     raise TeamError("bad_name", "이름을 입력하세요.")
                 if self._find_name(name) == "":
                     raise _taken("")
+                # 참여는 같은 이름을 받지만(다른 사람일 수 있음), 이름 바꾸기로 남의 이름을 쓰면 기존 @이름 이 가리키던 사람이 흐려짐
+                key = name_key(name)
+                if key != name_key(m["name"]) and any(o != mid and name_key(x["name"]) == key for o, x in self.data["members"].items()):
+                    raise TeamError("name_taken", f"'{name}' 은(는) 이미 다른 팀원이 쓰는 이름입니다.", 409)
                 m["name"] = name
             self._save()
             return m["name"]
@@ -545,9 +549,14 @@ class TeamHost:
             for ev in events:
                 if ev.get("by"):
                     ev = {**ev, "who": {"by": name(ev["by"]), "mod": name(ev.get("mod"))}}
-                if any(ev.get("member_ids") or ()):   # @이름~id → 지금 이름 (나간 팀원·지운 그룹은 적힌 이름 그대로)
-                    ev = {**ev, "members": [label.get(i) or (groups.get(i) or {}).get("name", n)
-                                            for n, i in zip(ev["members"], ev["member_ids"])]}
+                mids = list(ev.get("member_ids") or ())
+                ms = ev.get("members") or []
+                # @이름~id → 지금 이름 (나간 팀원·지운 그룹은 적힌 이름 그대로).
+                # id 없는 @이름 은 그 이름을 쓰는 첫 팀원으로 (같은 이름이 생기기 전 줄을 두 사람 모두 '나'로 보지 않게)
+                fixed = [label.get(i) or (groups.get(i) or {}).get("name", n) if i else label.get(self._find_name(n) or "", n)
+                         for n, i in zip(ms, mids + [""] * len(ms))]
+                if fixed != ms:
+                    ev = {**ev, "members": fixed}
                 reach = self._reach(ev.get("members") or (), ev.get("member_ids") or (), label)
                 if reach is not None:
                     ev = {**ev, "reach": reach}
@@ -579,8 +588,12 @@ class TeamHost:
         id 를 붙여 두면 그룹 이름을 바꿔도 일정이 따라감. @all 은 붙이지 않음"""
         with self.lock:
             ids = {name_key(g["name"]): gid for gid, g in self.data["groups"].items()}
-            for mid, m in self.data["members"].items():
-                ids.setdefault(name_key(f"{m['name']}#{mid[:MARK_LEN]}"), mid)
+            members = self.data["members"]
+            for mid, m in members.items():
+                # 같은 이름끼리 앞 4글자까지 겹치면 그 4글자 키는 모호해서 안 넣음 (긴 표시는 아래 _labels 로 들어감)
+                k = name_key(m["name"])
+                if not any(j != mid and j[:MARK_LEN] == mid[:MARK_LEN] and name_key(o["name"]) == k for j, o in members.items()):
+                    ids.setdefault(name_key(f"{m['name']}#{mid[:MARK_LEN]}"), mid)
             ids.update({name_key(n): mid for mid, n in self._labels(viewer).items()})
             return ids
 
