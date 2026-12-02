@@ -478,6 +478,9 @@
           },
           openUrl: (url) => (bridge ? bridge.openUrl(url) : window.open(url)),
         });
+        // 내려 읽는 중에만 위 끝 흐림 (맨 위에서도 켜 두면 첫 줄이 흐려짐)
+        const sc = p.editor.view.scrollDOM;
+        sc.addEventListener("scroll", () => sc.classList.toggle("scrolled", sc.scrollTop > 0), { passive: true });
       } else if (p.editor.getDoc() !== text) {
         p.editor.setDoc(text, keepScroll);
       }
@@ -1005,8 +1008,10 @@
   const TASK_DONE_RE = /\s*✅️?\s*\d{4}-\d{2}-\d{2}/gu;
   /** 체크 ↔ 해제. 날짜(🛫/📅) 붙은 할일이면 체크할 때 `✅ 오늘` 을 줄 끝(블록 id 앞)에, 해제하면 뺌 (편집기 toggleTaskAt 와 같은 규칙) */
   function toggleTaskLine(l) {
-    const box = (l.match(TASK_BOX_RE) || [])[2], checking = box === " " || box === ">";   // 나중 할일도 누르면 완료
-    l = l.replace(TASK_BOX_RE, (_, a, c, b) => a + (checking ? "x" : " ") + b).replace(TASK_DONE_RE, "");
+    // 나중 할일도 누르면 완료. `[X]`(대문자)로 적어 두어 해제하면 다시 `[>]` (편집기 toggleTaskAt 와 같은 규칙)
+    const box = (l.match(TASK_BOX_RE) || [])[2], checking = box === " " || box === ">";
+    const mark = checking ? (box === ">" ? "X" : "x") : (box === "X" ? ">" : " ");
+    l = l.replace(TASK_BOX_RE, (_, a, c, b) => a + mark + b).replace(TASK_DONE_RE, "");
     if (!checking || !taskDatesOf(l)) return l;
     const m = l.trimEnd().match(/\s\^[\w-]+$/), body = l.trimEnd();
     return (m ? body.slice(0, -m[0].length) : body) + " ✅ " + CAL.iso(new Date()) + (m ? m[0] : "");

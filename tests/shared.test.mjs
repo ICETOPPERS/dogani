@@ -81,6 +81,17 @@ test("할일 수 ([>] 나중 할일은 안 셈)", () => {
   for (const c of shared.counts) assert.deepEqual(countTasks(c.text.split("\n")), c.count, c.text);
 });
 
+// 달력 할일 체크 (편집기 toggleTaskAt 와 같은 규칙): 나중 할일은 `[X]` 로 끝내고 해제하면 다시 `[>]`
+const toggleTaskLine = new Function("CAL", cut(app, "const TASK_BOX_RE = ", "  /** 줄의 날짜를 s~e 로 바꿈", "toggleTaskLine") + "\nreturn toggleTaskLine;")({ iso: () => "2026-12-03" });
+test("할일 체크·해제 (나중 할일은 해제하면 [>] 로)", () => {
+  assert.equal(toggleTaskLine("- [ ] 가"), "- [x] 가");
+  assert.equal(toggleTaskLine("- [x] 가"), "- [ ] 가");
+  assert.equal(toggleTaskLine("- [>] 가"), "- [X] 가");
+  assert.equal(toggleTaskLine("- [X] 가"), "- [>] 가");
+  assert.equal(toggleTaskLine("- [>] 가 📅 2026-12-05"), "- [X] 가 📅 2026-12-05 ✅ 2026-12-03");
+  assert.equal(toggleTaskLine("- [X] 가 📅 2026-12-05 ✅ 2026-12-03"), "- [>] 가 📅 2026-12-05");
+});
+
 test("태그 이름 일괄 변경", () => {
   const src = "# 팀 일정\n261120, 점검, #전산 #외근\n261121, 교육, #전산팀\n261122,가,#전산,장소\n- [ ] 할일 #전산\n261123，나，#전산\n";
   const out = renameTag(src, "전산", "IT");

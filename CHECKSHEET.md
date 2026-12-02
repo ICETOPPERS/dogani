@@ -19,8 +19,8 @@
 
 동료 PC·실제 망
 
-- [ ] v26.12.02.01 을 동료 PC 한 대가 받는지 (`%APPDATA%\dogani\app\version.json`). 이 PC 는 v26.11.23.01 받음·11/30 런처 자동 설치 성공
-- [ ] 같은 이름 팀원 두 PC 가 둘 다 참여되고 `#id앞4글자` 로 보이는지 (규칙은 `test_auth`·`test_sync`, v26.12.02.01 부터)
+- [ ] v26.12.02.01 을 동료 PC 한 대가 받는지 (`%APPDATA%\dogani\app\version.json`). 이 PC 는 받음(12/02)
+- [ ] 같은 이름 팀원 두 PC 가 둘 다 참여되고 `#id앞4글자` 로 보이는지 (`test_auth`·`test_sync`)
 - [ ] 집 PC(VPN)가 초대장으로 참여해 읽고 쓰는지
 - [ ] 호스트 IP 가 바뀐 뒤 PC 이름으로 다시 찾는지 (찾기·서명 확인은 `test_twopc`)
 
@@ -35,9 +35,8 @@
 
 ## 다음 할 일
 
-- [ ] 다음 태그 + Release: 새 저장소 주소(ICETOPPERS)가 든 코드 태그를 먼저 내고, 내장 코드도 바뀌게 `build.bat` 으로 Release 를 다시 빌드. 지금은 옛 주소(nodogani) 리다이렉트로 받는 중 (런처·`installer.iss` 는 v26.11.23.01 Release 에 이미 들어감)
-- [ ] (에이전트) Sandbox 가 닫히면 `tools/sandbox.py` 로 최소화·설치~제거 확인. "켜 둔 채 제거" 결과로 `installer.iss` `[UninstallRun]` taskkill 이 닿는지 보고, `AppMutex` 때문에 안 닿으면 지울지 판단
-- [ ] (에이전트) 실제 스페이스에서 `NoteStore._scan` 시간 측정 → 느리면 개선 (refresh 경쟁도 같이)
+- [ ] Release 다시 빌드: 새 저장소 주소(ICETOPPERS) 코드는 v26.12.02.01 태그로 나감. 내장 코드도 바뀌게 `build.bat` 으로 v26.12.02.01 에 Release 를 다시 빌드 (지금 Release 는 v26.11.23.01, 옛 주소 리다이렉트로 받는 중)
+- [ ] 위 Release 빌드 때 `installer.iss` `[UninstallRun]` taskkill 지우기: 켜 둔 채 제거하면 `AppMutex` 에서 먼저 멈춰 taskkill 까지 안 감 (12/02 `tools/sandbox.py`)
 - [ ] X-dogani-Host·User 헤더: 서버는 더 안 읽음. 동료 PC 가 모두 새 버전이 된 뒤 보내는 쪽(`http_json`·`ClientHeaders`)과 CORS 허용 목록에서 지우기
 - [ ] 큰 파일 나누기, 개발자 가이드·문서 사이트, 외부 달력 내보내기, 근무일·휴일 지정, 디자인 시스템 → ROADMAP.md
 

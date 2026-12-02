@@ -125,7 +125,7 @@ class Table extends WidgetType {
 const LATER = ">";
 const LATER_RE = /^[ \t]+\[>\](?:[ \t]+|$)/;   // 목록 기호 바로 뒤
 
-const SUB_RE = /^-#[ \t]+/;   // 작은 설명 줄
+const SUB_RE = /^([ \t]*)-#[ \t]+/;   // 작은 설명 줄. 들여 써도 됨 (할일 밑 설명)
 
 const hide = Decoration.replace({});
 const line = (cls, attrs) => Decoration.line({ class: cls, attributes: attrs });
@@ -326,6 +326,8 @@ function build(view) {
           return;
         }
 
+        // 들여 쓴 작은 설명만 있는 덩어리는 파서가 들여쓰기 코드로 보지만 글자 줄로 둠 (탭으로 들여 쓰면 풀리던 것)
+        if (name === "CodeBlock" && subOnly(doc, node.from, node.to)) return false;
         if (name === "FencedCode" || name === "CodeBlock") {
           skip.push([node.from, node.to]);
           const active = touched(node.from, node.to);
@@ -368,8 +370,9 @@ function build(view) {
       // `-# 글자` = 작은 설명 글자. 다른 편집기에선 그냥 글자 줄로 보여 깨지지 않음
       const sub = l.text.match(SUB_RE);
       if (sub) {
+        const f = l.from + sub[1].length, t = l.from + sub[0].length;   // 들여쓰기는 남기고 `-# ` 만 숨김
         decos.push(line("cm-sub").range(l.from));
-        if (!touched(l.from, l.from + sub[0].length)) decos.push(hide.range(l.from, l.from + sub[0].length));
+        if (!touched(f, t)) decos.push(hide.range(f, t));
       }
       for (const rule of OBS_INLINE) {
         rule.re.lastIndex = 0;
@@ -388,6 +391,14 @@ function build(view) {
   return { decorations: Decoration.set(decos, true), atomic: Decoration.set(atomic.map(([f, t]) => hide.range(f, t)), true) };
 }
 
+/** from~to 의 글자 있는 줄이 모두 작은 설명 줄인지 */
+function subOnly(doc, from, to) {
+  for (let n = doc.lineAt(from).number, last = doc.lineAt(to).number; n <= last; n++) {
+    const t = doc.line(n).text;
+    if (t.trim() && !SUB_RE.test(t)) return false;
+  }
+  return true;
+}
 function inRanges(ranges, from, to, whole) {
   return ranges.some(([f, t]) => (whole ? f <= from && to <= t : f < to && from < t));
 }
@@ -452,16 +463,22 @@ function tableField(html) {
 }
 
 // ------------------------------------------------------------ commands
-const isListLine = (state) => /^\s*(?:>\s*)*([-*+]|\d+[.)])(\s|$)/.test(state.doc.lineAt(state.selection.main.head).text);
+// 목록·작은 설명 줄의 Tab = 줄 통째 들여쓰기 (커서 자리에 탭 글자를 넣으면 `-# ` 앞에 들어가 모양이 풀림)
+const isListLine = (state) => {
+  const t = state.doc.lineAt(state.selection.main.head).text;
+  return /^\s*(?:>\s*)*([-*+]|\d+[.)])(\s|$)/.test(t) || SUB_RE.test(t);
+};
 const tab = (view) => (isListLine(view.state) || !view.state.selection.main.empty ? indentMore(view) : insertTab(view));
 
 function toggleTaskAt(view, pos) {
   const l = view.state.doc.lineAt(pos);
   const m = l.text.match(/^((?:[ \t]{0,3}>[ \t]?)*[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[)(.)\]/);
   if (!m) return false;
-  // 나중 할일 `[>]` 도 누르면 바로 완료 (해제하면 `[ ]` = 오늘 할일)
-  const at = l.from + m[1].length, checking = m[2] === " " || m[2] === LATER;
-  const changes = [{ from: at, to: at + 1, insert: checking ? "x" : " " }];
+  // 나중 할일 `[>]` 도 누르면 바로 완료. 이때 `[X]`(대문자)로 적어 두어 해제하면 다시 `[>]` 로 돌아감
+  // (다른 편집기에서도 `[X]` 는 완료. app.js toggleTaskLine 과 같은 규칙)
+  const at = l.from + m[1].length, box = m[2], checking = box === " " || box === LATER;
+  const insert = checking ? (box === LATER ? "X" : "x") : (box === "X" ? LATER : " ");
+  const changes = [{ from: at, to: at + 1, insert }];
   // 날짜(🛫/📅) 붙은 할일: 체크 = 줄 끝(블록 id 앞)에 `✅ 오늘`, 해제 = ✅ 날짜 뺌 (이모지 날짜 형식, app.js toggleTaskLine 과 같은 규칙)
   for (const d of l.text.matchAll(/\s*✅️?\s*\d{4}-\d{2}-\d{2}/gu)) changes.push({ from: l.from + d.index, to: l.from + d.index + d[0].length, insert: "" });
   if (checking && /(🛫|📅)️?\s*\d{4}-\d{2}-\d{2}/u.test(l.text)) {
@@ -470,6 +487,16 @@ function toggleTaskAt(view, pos) {
     changes.push({ from: l.from + body.length - (id ? id[0].length : 0), insert: " ✅ " + today });
   }
   view.dispatch({ changes, userEvent: "input.toggle" });
+  return true;
+}
+
+/** 체크 네모 우클릭: 안 끝난 할일 `[ ]` ↔ 나중 할일 `[>]`. 끝난 할일은 그대로 */
+function toggleLaterAt(view, pos) {
+  const l = view.state.doc.lineAt(pos);
+  const m = l.text.match(/^((?:[ \t]{0,3}>[ \t]?)*[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[)([ >])\]/);
+  if (!m) return false;
+  const at = l.from + m[1].length;
+  view.dispatch({ changes: { from: at, to: at + 1, insert: m[2] === LATER ? " " : LATER }, userEvent: "input.toggle" });
   return true;
 }
 
@@ -618,13 +645,14 @@ const setHeading = (level) => (view) => {
   return true;
 };
 
-/** 작은 설명 `-# `: 모든 줄이 이미 그렇면 뺌, 아니면 제목·목록 기호를 빼고 붙임 */
+/** 작은 설명 `-# `: 모든 줄이 이미 그렇면 뺌, 아니면 제목·목록 기호를 빼고 붙임. 들여쓰기는 그대로 */
 function toggleSub(view) {
   const { state } = view, lines = selectedLines(state);
   const all = lines.every((l) => SUB_RE.test(l.text));
   const changes = lines.map((l) => {
-    const m = all ? l.text.match(SUB_RE) : l.text.match(/^ {0,3}#{1,6}(?:[ \t]+|$)/) || l.text.match(SUB_RE) || l.text.match(HEAD_RE);
-    return { from: l.from, to: l.from + m[0].length, insert: all ? "" : "-# " };
+    if (all) { const m = l.text.match(SUB_RE); return { from: l.from + m[1].length, to: l.from + m[0].length, insert: "" }; }
+    const m = l.text.match(/^ {0,3}#{1,6}(?:[ \t]+|$)/) || l.text.match(SUB_RE) || l.text.match(HEAD_RE);
+    return { from: l.from, to: l.from + m[0].length, insert: (m[1] || "") + "-# " };
   });
   const cs = state.changes(changes);
   view.dispatch({ changes: cs, selection: state.selection.map(cs, 1), userEvent: "input.format" });
@@ -969,7 +997,8 @@ function create(parent, opts) {
         const box = e.target.closest(".cm-task-wrap");
         if (box) {
           e.preventDefault();
-          if (view.state.facet(EditorView.editable)) toggleTaskAt(view, view.posAtDOM(box));
+          // 우클릭 = 점선(나중) ↔ 실선(오늘) 바꾸기, 그 밖 = 체크
+          if (view.state.facet(EditorView.editable)) (e.button === 2 ? toggleLaterAt : toggleTaskAt)(view, view.posAtDOM(box));
           return true;
         }
         const link = e.target.closest("[data-href]");

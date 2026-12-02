@@ -137,6 +137,8 @@ html, body {
 .lp-host .cm-editor { flex: 1; min-height: 0; border-radius: 6px; }
 .lp-host .cm-editor.cm-focused { outline: none; }
 #note-body .cm-scroller { font-family: inherit; line-height: 1.6; overflow-y: auto; }
+/* 내려 읽을 때 글이 일정 칩·도구 막대 밑에서 칼같이 잘리지 않게 위 끝을 흐림 (app.js 가 .scrolled 를 붙임) */
+#note-body .cm-scroller.scrolled { -webkit-mask-image: linear-gradient(transparent 4px, #000 24px); mask-image: linear-gradient(transparent 4px, #000 24px); }
 #note-body .cm-content { padding: 8px 16px 40px 22px; caret-color: var(--text); }
 #note-body .cm-line { padding: 0; }
 #note-body .cm-cursor { border-left-color: var(--text); }
