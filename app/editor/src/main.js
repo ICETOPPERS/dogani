@@ -797,6 +797,10 @@ function moveLines(view, a, b, to) {
   return true;
 }
 
+/** 끄는 중인 손잡이 (창마다 하나뿐) → 휠을 그 편집기로 (DoganiEditor.dragWheel) */
+let dragging = null;
+const EDGE = 48, EDGE_MAX = 18;  // 위아래 가장자리 이 높이 안에서 자동 스크롤, 끝에 붙을수록 빠르게 (px/프레임)
+
 const DOTS = '<svg viewBox="0 0 10 16" aria-hidden="true">' +
   [3, 8, 13].map((y) => `<circle cx="3" cy="${y}" r="1.4"/><circle cx="7" cy="${y}" r="1.4"/>`).join("") + "</svg>";
 
@@ -810,6 +814,7 @@ function blockHandle(call) {
       this.view = view;
       this.line = 0;
       this.drag = null;
+      this.auto = 0;
       const mk = (cls) => { const el = document.createElement("div"); el.className = cls; el.hidden = true; view.scrollDOM.appendChild(el); return el; };
       this.hl = mk("cm-block-hl");
       this.mark = mk("cm-drop-mark");
@@ -822,6 +827,9 @@ function blockHandle(call) {
         [view.dom, "keydown", () => { if (!this.drag) this.hide(); }],
         [view.dom, "dragover", (e) => this.over(e), true],
         [view.dom, "drop", (e) => this.drop(e), true],
+        // 위 머리말로 나가도 자동 스크롤이 이어지게 문서 전체에서 마우스 위치를 받음, 창 밖으로 나가면 멈춤
+        [document, "dragover", (e) => this.track(e), true],
+        [document, "dragleave", (e) => { if (this.drag && !e.relatedTarget) this.drag.inside = false; }, true],
         [this.h, "dragstart", (e) => this.start(e)],
         [this.h, "dragend", () => this.end()],
       ];
@@ -892,7 +900,8 @@ function blockHandle(call) {
       if (!this.line || this.line > doc.lines) { e.preventDefault(); return; }
       const [a, b] = blockLines(doc, this.line), h = headingLevel(doc.line(a).text);
       // 제목 묶음은 제목 경계에만 놓임 (targets), 그 밖 줄은 아무 줄 사이
-      this.drag = { a, b, to: 0, moved: false, targets: h ? sectionTargets(doc, h) : null };
+      this.drag = { a, b, to: 0, moved: false, targets: h ? sectionTargets(doc, h) : null, y: e.clientY, inside: true };
+      dragging = this;
       call("onDragStart");
       const text = doc.sliceString(doc.line(a).from, doc.line(b).to);
       e.dataTransfer.effectAllowed = "copyMove";
@@ -908,13 +917,17 @@ function blockHandle(call) {
       e.preventDefault();
       e.stopPropagation();
       e.dataTransfer.dropEffect = "move";
-      const v = this.view, doc = v.state.doc, ln = this.lineAtY(e.clientY), blk = v.lineBlockAt(ln.from);
-      const below = e.clientY - v.documentTop > blk.top + blk.height / 2;
+      this.place(e.clientY);
+    }
+    /** 마우스 y 에 놓일 자리(drag.to)와 표시선. 스크롤한 뒤에도 같은 y 로 다시 부름 */
+    place(clientY) {
+      const v = this.view, doc = v.state.doc, ln = this.lineAtY(clientY), blk = v.lineBlockAt(ln.from);
+      const below = clientY - v.documentTop > blk.top + blk.height / 2;
       let to = below ? ln.number + 1 : ln.number;
       const d = this.drag;
       if (d.targets) {
         // 마우스에서 가장 가까운 제목 경계로 붙임 (제 묶음 안쪽은 빼고, 제자리 a·b+1 은 둠 → 표시 없음)
-        const my = e.clientY - v.documentTop;
+        const my = clientY - v.documentTop;
         const yOf = (t) => (t <= doc.lines ? v.lineBlockAt(doc.line(t).from).top : v.lineBlockAt(doc.line(doc.lines).from).bottom);
         to = d.targets.filter((t) => t <= d.a || t > d.b)
           .reduce((best, t) => (Math.abs(yOf(t) - my) < Math.abs(yOf(best) - my) ? t : best));
@@ -925,6 +938,36 @@ function blockHandle(call) {
       const [top, left] = this.rel(y, v.contentDOM.getBoundingClientRect().left);
       Object.assign(this.mark.style, { top: top - 1 + "px", left: left + 12 + "px" });
       this.mark.hidden = !ok;
+    }
+    track(e) {
+      if (!this.drag) return;
+      this.drag.y = e.clientY;
+      this.drag.inside = true;
+      if (!this.auto) this.auto = requestAnimationFrame(() => this.autoStep());
+    }
+    /** 가장자리 자동 스크롤 한 프레임. 마우스가 멈춰 있어도(dragover 가 안 와도) 스스로 이어 감 */
+    autoStep() {
+      this.auto = 0;
+      const d = this.drag;
+      if (!d || !d.inside) return;
+      const r = this.view.scrollDOM.getBoundingClientRect(), z = Math.min(EDGE, r.height / 4);
+      const k = d.y < r.top + z ? -(r.top + z - d.y) / z : d.y > r.bottom - z ? (d.y - r.bottom + z) / z : 0;
+      if (!k) return;
+      if (!this.scroll(Math.sign(k) * Math.ceil(EDGE_MAX * Math.min(1, Math.abs(k)) ** 2))) return;  // 끝에 닿음
+      this.auto = requestAnimationFrame(() => this.autoStep());
+    }
+    /** 끄는 중 스크롤 + 같은 마우스 자리로 표시선 다시. 움직였으면 true */
+    scroll(dy) {
+      const sc = this.view.scrollDOM, before = sc.scrollTop;
+      sc.scrollTop += dy;
+      if (sc.scrollTop === before) return false;
+      this.place(Math.min(Math.max(this.drag.y, sc.getBoundingClientRect().top), sc.getBoundingClientRect().bottom - 1));
+      return true;
+    }
+    /** 휠 한 번(120) = 세 줄. 창 밖에서 굴린 휠은 무시 */
+    wheel(delta) {
+      if (!this.drag || !this.drag.inside) return false;
+      return this.scroll(-delta / 120 * 3 * this.view.defaultLineHeight);
     }
     drop(e) {
       if (!this.drag) return;
@@ -937,11 +980,16 @@ function blockHandle(call) {
     end() {
       const moved = !!(this.drag && this.drag.moved);
       this.drag = null;
+      if (dragging === this) dragging = null;
+      cancelAnimationFrame(this.auto);
+      this.auto = 0;
       this.hide();
       call("onDragEnd", moved);
     }
     destroy() {
+      if (dragging === this) dragging = null;
       cancelAnimationFrame(this.raf);
+      cancelAnimationFrame(this.auto);
       this.ro.disconnect();
       for (const [el, t, f, cap] of this.on) el.removeEventListener(t, f, !!cap);
       this.h.remove(); this.hl.remove(); this.mark.remove();
@@ -1070,4 +1118,5 @@ function create(parent, opts) {
   };
 }
 
-window.DoganiEditor = { create };
+// dragWheel: 끄는 동안 Windows 가 휠을 먹으므로 파이썬(DragWheel)이 대신 넘겨 줌
+window.DoganiEditor = { create, dragWheel: (delta) => !!dragging && dragging.wheel(delta) };

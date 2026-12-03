@@ -466,8 +466,12 @@
           onBlur() { if (p.editing) endEdit(); },
           onSave: () => p.save(),
           // 줄 손잡이: 끌기 시작 = 저장, 다른 창(달력)에 놓았으면 편집 끝 (달력이 같은 노트를 고침 → 다시 읽기)
-          onDragStart: () => p.save(),
-          onDragEnd: (moved) => { if (bridge) bridge.setCalDrag(""); if (!moved) p.exit(); },
+          // 끄는 동안 휠은 파이썬이 받아 넘김 (watchDragWheel 이 없는 예전 파이썬이면 휠만 안 됨)
+          onDragStart: () => { p.save(); if (bridge && bridge.watchDragWheel) bridge.watchDragWheel(true); },
+          onDragEnd: (moved) => {
+            if (bridge) { bridge.setCalDrag(""); if (bridge.watchDragWheel) bridge.watchDragWheel(false); }
+            if (!moved) p.exit();
+          },
           // 달력에 놓을 수 있는 줄(할일·장식)이면 달력 창에 알림 (끄는 중엔 데이터를 못 읽어서, 달력 칸 강조를 이걸로 판단)
           // 장식 데이터는 브리지로만 보냄 (text/plain 은 줄 글자 그대로 → 다른 앱에 놓아도 글자가 들어감)
           dragData: (i, text) => {

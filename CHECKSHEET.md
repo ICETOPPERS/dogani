@@ -2,13 +2,7 @@
 
 ## 미커밋 작업
 
-- `tools/release.py` 추가 (`next`·`msg`·`tag`·`retag`·`release`·`check`): 태그 메시지를 HEAD 에 커밋된 CHANGELOG 에서 만들고, `tag` 는 맨 위 절·커밋 메시지 머리·HEAD 배포 서명을 확인한 뒤 닮. `tests/test_release.py`, SPEC 도구·시험 표
-- Release 는 제목 `Installer (Windows, x64)`·본문 없음으로 정함 (앱 내역은 태그 메시지에). 지금 v26.11.23.01 Release 본문은 12/03 비움. `/release` 스킬도 스크립트 기준으로 고침
-- 판단: `check` 는 지금 태그 12개 전부 메시지가 CHANGELOG 와 같고 문제 없음(12/03). `release` 명령은 설치 파일 빌드 때까지 실제로는 안 돌려 봄
-
 ## 시험
-
-- 12-03 Python 139/139 · node 34/34 통과
 
 ## 아직 정할 것
 
@@ -47,7 +41,7 @@
 ## 보류
 
 - [ ] 설치 용량 줄이기 (이슈 #2)
-- [ ] Release 다시 빌드: nodogani 를 지우기 전, 또는 런처·설치 파일을 고칠 일이 생겼을 때. `build.bat` → 최신 태그에 Release (`/release` 4절). 지금 Release(v26.11.23.01)의 내장 코드는 옛 주소라 리다이렉트에 기대지만, 다른 PC 는 태그로 새 주소를 받아서 급하지 않음 (설치 파일 500MB대를 다시 받게 됨)
+- [ ] Release 다시 빌드: nodogani 를 지우기 전, 또는 런처·설치 파일을 고칠 일이 생겼을 때. `build.bat` → 최신 태그에 Release (`/release` 4절, `tools/release.py release` 는 이때 처음 실제로 돎). 지금 Release(v26.11.23.01)의 내장 코드는 옛 주소라 리다이렉트에 기대지만, 다른 PC 는 태그로 새 주소를 받아서 급하지 않음 (설치 파일 500MB대를 다시 받게 됨)
   - 그때 `installer.iss` `[UninstallRun]` taskkill 도 지움: 켜 둔 채 제거하면 `AppMutex` 에서 먼저 멈춰 taskkill 까지 안 감 (12/02 `tools/sandbox.py`)
 - [ ] 옛 조직 nodogani 삭제: 위 Release 를 모든 PC 가 받은 뒤 (그전에는 지우지 않고 둠)
 - [ ] v26.11.18 설정 옮기기(`migrate_spaces`·`LEGACY_TEAM_SPACE`) 걷어내기: 동료 PC 가 모두 v26.11.18 이후가 된 뒤

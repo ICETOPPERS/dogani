@@ -576,6 +576,82 @@ def save_unsaved(key, value):
         return len(drop)
 
 
+# ---------------------------------------------------------------- drag wheel
+WH_MOUSE_LL, WM_MOUSEWHEEL = 14, 0x020A
+HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+user32.SetWindowsHookExW.restype = wintypes.HHOOK
+user32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD]
+user32.CallNextHookEx.restype = ctypes.c_ssize_t
+user32.CallNextHookEx.argtypes = [wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
+user32.UnhookWindowsHookEx.argtypes = [wintypes.HHOOK]
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32.GetModuleHandleW.restype = wintypes.HMODULE  # 기본 int 면 64비트 주소가 잘림
+kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+
+
+class MSLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [("pt", wintypes.POINT), ("mouseData", wintypes.DWORD), ("flags", wintypes.DWORD),
+                ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class DragWheel:
+    """할일 손잡이를 끄는 동안 굴린 휠 → 그 창 편집기 스크롤.
+    끌기(달력 창에도 놓을 수 있게 시스템 끌어 놓기)를 하는 동안은 Windows 가 마우스 메시지를 직접 먹어
+    페이지에 휠이 가지 않음 → 끄는 동안만 저수준 마우스 훅으로 받아 넘김.
+    훅이 걸려 있으면 모든 마우스 입력이 이 스레드를 거치므로, 버튼을 놓으면 곧바로 풂 (끝 알림이 안 와도)"""
+
+    def __init__(self):
+        self.hook = None
+        self.win = None
+        self.timer = None
+        self.proc = HOOKPROC(self._on)  # 붙잡아 두지 않으면 GC 된 함수를 Windows 가 부름
+
+    def watch(self, win, on):
+        if not on:
+            self.stop()
+            return
+        self.win = win
+        if self.hook:
+            return
+        self.hook = user32.SetWindowsHookExW(WH_MOUSE_LL, self.proc, kernel32.GetModuleHandleW(None), 0)
+        if not self.hook:
+            return  # 훅을 못 걸면 휠만 안 될 뿐 끌기는 그대로
+        if self.timer is None:
+            self.timer = QTimer()
+            self.timer.setInterval(300)
+            self.timer.timeout.connect(self._check)
+        self.timer.start()
+
+    def stop(self):
+        if self.timer:
+            self.timer.stop()
+        if self.hook:
+            user32.UnhookWindowsHookEx(self.hook)
+        self.hook = self.win = None
+
+    def _check(self):
+        if not user32.GetAsyncKeyState(VK_LBUTTON) & 0x8000:
+            self.stop()
+
+    def _on(self, code, wparam, lparam):
+        # 콜백은 짧게: 마우스 입력 전체가 여기서 기다림. 스크롤은 다음 이벤트 차례에
+        if code == 0 and wparam == WM_MOUSEWHEEL and self.win:
+            data = ctypes.cast(lparam, ctypes.POINTER(MSLLHOOKSTRUCT)).contents.mouseData
+            delta, win = ctypes.c_short(data >> 16).value, self.win
+            QTimer.singleShot(0, lambda: self._send(win, delta))
+        return user32.CallNextHookEx(None, code, wparam, lparam)
+
+    @staticmethod
+    def _send(win, delta):
+        try:
+            win.view.page().runJavaScript(f"window.DoganiEditor && DoganiEditor.dragWheel && DoganiEditor.dragWheel({delta})")
+        except RuntimeError:
+            pass  # 그사이 창이 닫힘
+
+
+DRAG_WHEEL = DragWheel()
+
+
 # ---------------------------------------------------------------- overlay web view
 class Bridge(QObject):
     """JS(app.js) ↔ 파이썬 연결 객체 (창마다 하나)."""
@@ -655,6 +731,11 @@ class Bridge(QObject):
         cal = self.win.app.panels.get("cal")
         if cal:
             cal.call("setCalDrag", data or "")
+
+    @Slot(bool)
+    def watchDragWheel(self, on):
+        """할일 손잡이 끌기 시작/끝 → 끄는 동안 휠로 스크롤 (DragWheel)"""
+        DRAG_WHEEL.watch(self.win, on)
 
     @Slot(str, str)
     def inviteFor(self, name, keys_json):
