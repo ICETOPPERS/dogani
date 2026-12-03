@@ -43,6 +43,7 @@ Windows 전용 단일 프로그램. 노트 서버, 오버레이 뷰어, 트레�
 | `app/updater.py` | 최신 태그 zip을 받아 서명을 확인한 뒤 `app.new` 에 풀어 둠. 최신 Release 설치 파일을 받아 두었다가 켤 때 조용히 설치함 |
 | `app/codesign.py` | 배포 서명 만들기·확인 (`release.sig`) |
 | `tools/sign_release.py` | 배포 PC 에서 태그 커밋 직전에 `app/release.sig` 를 만듦 |
+| `tools/release.py` | 배포 PC 손작업 묶음: `next`(다음 버전 이름)·`msg`·`tag`(HEAD 에 커밋된 CHANGELOG 로 주석 태그, 맨 위 절·커밋 메시지·배포 서명 확인 뒤, `--push`)·`retag`(커밋·날짜는 그대로 메시지만)·`release`(설치 파일 Release 올리고 예전 것 지움)·`check`(태그↔CHANGELOG 1:1, 로컬↔origin, 메시지, Release 하나·제목·빈 본문) |
 | `tools/fake_pc.py` | 이 PC 에서 다른 PC 하나를 소스로 띄움 (설정 `%TEMP%\dogani-pc-<이름>`·포트·실행 확인 이름을 따로). 두 PC 확인용 |
 | `tools/test_all.py` | 시험 묶음(Python·JS, `--e2e` 면 화면 2개도)을 한 번에 돌리고 CHECKSHEET "시험" 에 붙일 한 줄(`- 날짜 Python N/N · node N/N …`)을 출력. 하나라도 실패하면 종료 코드 1 |
 | `tools/sandbox.py`·`sandbox_run.ps1` | Windows Sandbox 로 깨끗한 PC 시험: 설치·실행·덮어 설치·자동 업데이트식 설치·제거 자동(창은 최소화, `--show` 면 그대로. 이미 떠 있으면 멈춤), `pc` 는 켜 둔 채로 다른 IP 의 PC. Sandbox 는 스마트 앱 컨트롤이 켜져 있어 서명 없는 설치 파일을 막으므로 안에서 끄고(관리되는 회사 PC 와 같게) 진행, `pc` 는 Sandbox 방화벽도 끔 |
@@ -159,7 +160,7 @@ Ed25519 개인키 `sign_key` 와 초대장 목록 `invites` 를 둠. 호스트 �
 - GitHub에 버전 태그(vYY.MM.DD.NN) push 시 dogani 런처가 태그의 `app/` 디렉터리를 자동으로 내려받음. editor는 빠짐.
 - 런처는 켤 때 한 번 최대 5초 동안 확인함. 실행 중에는 확인하지 않음.
 - 배포 서명: 태그 커밋에 `app/release.sig`(JSON `tag`·`key`·`sig`·`files`)를 넣음. 서명 대상은 `dogani-release\n` + `{"files": {상대 경로: sha256}, "tag": 태그}`(키 정렬, 공백 없는 JSON)이고, sha256 은 글자 파일(`codesign.TEXT_EXTS`)만 CRLF 를 LF 로 바꾼 뒤 계산함(GitHub zip 은 `*.bat` 을 CRLF 로 줌). `editor/` 와 `release.sig` 자신은 뺌. 받는 쪽은 풀기 전에(받아 둔 `app.new` 를 지우기 전에) 태그 이름·`updater.SIGN_KEYS` 의 공개키·서명·파일 목록(더하거나 빠진 파일 포함)을 확인하고, 하나라도 다르면 받지 않고 `SignatureError` 를 `launcher.log` 에 남김. 거절한 태그는 `%APPDATA%\dogani\app.rejected` 에 적어 더 새 태그가 나올 때까지 다시 받지 않음. 지금 실행 중인 코드의 키로만 확인하므로 키를 바꿀 때는 예전 키로 서명한 태그에서 `SIGN_KEYS` 에 새 키를 더하고, 동료 PC 가 모두 그 태그 이후로 올라온 뒤에 새 키로만 서명함(최신 태그 하나만 받으므로 중간 태그를 건너뛴 PC 는 새 키를 모름). 거절한 태그 이름은 다시 받지 않으므로 서명을 고쳐 올릴 때는 새 태그 이름을 씀. 런처 설치 파일은 서명 대상이 아님. 개인 키는 배포 PC 의 `~/.dogani/release_key`(저장소 밖)에 둠.
-- 태그 순서: `git add` 를 다 한 뒤 `python tools/sign_release.py vYY.MM.DD.NN`(인덱스를 서명하고 `release.sig` 를 `git add`) → 커밋 → 태그. 서명 없는 태그는 동료 PC 가 받지 않음. 스크립트는 키가 스테이징된 `app/updater.py` 와 직전 버전 태그의 `SIGN_KEYS` 에 모두 있을 때만 서명함(직전 태그가 서명 도입 전이면 그 확인은 건너뜀). 합치기 충돌 중이면 서명하지 않음.
+- 태그 순서: `git add` 를 다 한 뒤 `python tools/sign_release.py vYY.MM.DD.NN`(인덱스를 서명하고 `release.sig` 를 `git add`) → 커밋 → 태그(`python tools/release.py tag vYY.MM.DD.NN`, HEAD 의 서명이 그 태그 이름으로 맞는지 다시 확인함). 서명 없는 태그는 동료 PC 가 받지 않음. 스크립트는 키가 스테이징된 `app/updater.py` 와 직전 버전 태그의 `SIGN_KEYS` 에 모두 있을 때만 서명함(직전 태그가 서명 도입 전이면 그 확인은 건너뜀). 합치기 충돌 중이면 서명하지 않음.
 - 소스 실행은 업데이트를 받지 않음.
 - 받은 코드가 import 중에 죽으면 그 폴더에서 올라온 모듈을 모두 내리고 같은 프로세스에서 내장 코드로 실행함. 시작(`main()`) 중에 죽으면 내장 코드로 새 프로세스를 띄우고(`DOGANI_SAFE=1`, 업데이트 건너뜀) 앞 프로세스는 끝냄. 어느 경우든 그 버전을 `%APPDATA%\dogani\app.bad` 에 적어 다음 실행부터 건너뛰고, 같은 태그는 받지도 바꿔 끼우지도 않음(폴더는 남김, 버전을 모르면 지움). 다시 띄운 내장 코드까지 시작하다 죽으면 환경 탓으로 보고 `app.bad` 를 지움.
 - 런처 오류(업데이트 확인 실패·받은 코드·내장 코드 실패)는 `%APPDATA%\dogani\launcher.log` 에 traceback 과 함께 남김. 256KB 를 넘으면 새로 씀.
@@ -167,7 +168,7 @@ Ed25519 개인키 `sign_key` 와 초대장 목록 `invites` 를 둠. 호스트 �
 - 런처 업데이트: exe 가 켜지고 1분 뒤 백그라운드에서 최신 Release 의 `dogani-setup.exe` 를 확인함. 릴리스 태그가 지금 exe 버전(내장 코드 `version.json` 과 `setup.done` 중 큰 값)보다 새것이면 `%APPDATA%\dogani\setup\` 에 받음. 크기와 GitHub `digest`(sha256)가 맞을 때만 남기고, `setup.json`(태그·sha256)은 맨 마지막에 씀.
 - 다음에 켤 때 `updater.stage()` 가 sha256 을 다시 확인한 뒤 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL /SP- /LOG=setup.log /MERGETASKS=(!)autostart` 와 `/RELAUNCH=1` 로 설치를 띄우고, 태그를 `setup.done` 에 적은 다음 런처는 바로 끝남. 설치 파일은 성공하든 실패하든 끝날 때(`DeinitializeSetup`) dogani.exe 를 다시 띄움. 실패하면 Inno 가 되돌려 놓은 예전 exe 가 뜸. 자동 실행은 트레이에서 바꾼 지금 값을 따름.
 - 한 태그는 한 번만 시도함(설치 파일을 띄우지 못했으면 시도로 치지 않음). 남은 설치 파일은 다음 확인 때 치움.
-- Release 는 build.bat 으로 빌드한 그 태그에 닮. 다른 태그에 달면 직접 새로 설치한 PC 가 같은 빌드를 한 번 더 받음. Release 는 하나만 두고(이름 `dogani-setup (x64)`), 새로 올리면 예전 것은 지움(태그는 남김). 설치 정보(HKCU Uninstall `InstallLocation`)가 실행 중인 exe 폴더와 다르면(폴더째 복사해 씀) 받지도 설치하지도 않음. 소스 실행도 마찬가지.
+- Release 는 build.bat 으로 빌드한 그 태그에 닮. 다른 태그에 달면 직접 새로 설치한 PC 가 같은 빌드를 한 번 더 받음. Release 는 하나만 두고(제목 `Installer (Windows, x64)`, 본문 없음: 앱 변경 내역은 태그 메시지에), 새로 올리면 예전 것은 지움(태그는 남김). 설치 정보(HKCU Uninstall `InstallLocation`)가 실행 중인 exe 폴더와 다르면(폴더째 복사해 씀) 받지도 설치하지도 않음. 소스 실행도 마찬가지.
 - 이 동작은 `updater.py` 에 있어서, 예전 런처도 태그 업데이트만 받으면 이 기능이 생김.
 - 빌드는 Python 3.13(`%ProgramFiles%\Python313`, 없으면 `py -3.13`)과 `requirements.txt` 의 고정 버전, PyInstaller 6.22.3 으로 함.
 
@@ -276,6 +277,7 @@ Ed25519 개인키 `sign_key` 와 초대장 목록 `invites` 를 둠. 호스트 �
 | `test_config.py` | `load_config`·예전 설정 옮기기·`unsaved.json`, `updater.stage`·태그 목록·런처 설치 파일 업데이트, `app/*.py` 의 import ⊆ `deps.py` |
 | `test_launcher.py` | 받은 코드가 import·`main()` 중에 죽을 때 내장 코드로 넘어가기, `app.bad`, `launcher.log` |
 | `test_sign.py` | `codesign` 서명·확인, 서명이 조금이라도 다르면 안 받기, `tools/sign_release.py` → `git archive` zip → 받기 왕복 |
+| `test_release.py` | `tools/release.py`: CHANGELOG 절 읽기, 태그 메시지(평문) 만들기, 다음 버전 이름, 태그↔CHANGELOG 비교 |
 | `merge3.test.mjs` | 노트 줄 단위 3-way 합치기 (`app.js` `merge3`) |
 | `shared.test.mjs` | `@이름` 비교·근태 판정·정규식·할일 수·태그 이름 바꾸기, 공용 정답의 JS 쪽 |
 | `e2e_ui.py` | 화면 A·B: 다른 줄 동시 편집, 같은 줄 충돌 확인, 끊긴 동안 읽기 전용·보관 후 합쳐 저장, `unsaved.json`, 새 노트 동시 생성, `base_mtime` 409 |
