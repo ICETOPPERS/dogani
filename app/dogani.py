@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QFileDia
 import holidays
 import liveupdate
 import space
+import updater
 from schedule import name_key
 from server import CLIENT_KEY, HOST_HEADER, KEY_HEADER, OWNER_HEADER, TOKEN_HEADER, USER_HEADER, ShareServer
 from team import TeamError, TeamHost, clean_name, verify_hello
@@ -198,29 +199,113 @@ def http_json(server, path, body=None, token="", name="", timeout=4):
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 
-def launch_command():
+def command_line(cmd):
+    return " ".join(f'"{a}"' for a in cmd)
+
+
+def self_command():
+    """지금 이 프로세스를 다시 띄우는 명령 (exe = dogani.exe, 소스 = pythonw dogani.py)"""
     if getattr(sys, "frozen", False):
-        return f'"{sys.executable}"'
+        return [sys.executable]
     exe = sys.executable
     pythonw = os.path.join(os.path.dirname(exe), "pythonw.exe")
     if os.path.exists(pythonw):
         exe = pythonw
-    return f'"{exe}" "{os.path.abspath(__file__)}"'
+    return [exe, os.path.abspath(__file__)]
+
+
+def launch_command():
+    return command_line(self_command())
+
+
+# ---------------------------------------------------------------- 개발자 옵션: 안정판 ↔ 개발판 전환 (내 PC 개발용)
+# 소스로 한 번 켜면 그 명령을 설정 dev_cmd 에 적어 둠 → 안정판(exe) 트레이 개발자 옵션에서 개발판을 띄움.
+# 개발자 옵션은 버전 줄을 여러 번 눌러야 생김 (동료가 실수로 건드리지 않게). 두 쪽은 같은 설정·노트를 씀
+DEV_TAPS = 7       # 버전 줄을 이만큼 누르면 개발자 옵션이 생김
+DEV_TAP_GAP = 20   # 초. 누를 때마다 메뉴가 닫혀 다시 열어야 하므로 넉넉히
+
+
+def dev_options_on(cfg):
+    """소스 실행은 늘 개발자 옵션을 보임 (개발 중인 사람만 소스로 켬)"""
+    return not getattr(sys, "frozen", False) or cfg.get("dev_options") is True
+
+
+def installed_exe():
+    """설치 파일로 깐 안정판 dogani.exe. 없으면 None"""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, updater.UNINSTALL_KEY) as key:
+            where = winreg.QueryValueEx(key, "InstallLocation")[0]
+    except OSError:
+        return None
+    exe = os.path.join(where, "dogani.exe") if isinstance(where, str) and where else ""
+    return exe if os.path.isfile(exe) else None
+
+
+def dev_command(cfg):
+    """설정에 적어 둔 개발판 명령. 파일이 사라졌거나 모양이 이상하면 None"""
+    cmd = cfg.get("dev_cmd")
+    if isinstance(cmd, list) and len(cmd) == 2 and all(isinstance(a, str) and os.path.isfile(a) for a in cmd):
+        return cmd
+    return None
+
+
+def switch_target(cfg):
+    """트레이 전환 메뉴의 (글자, 명령). 전환할 곳이 없으면 명령이 None"""
+    if getattr(sys, "frozen", False):
+        return "개발판으로 전환", dev_command(cfg)
+    exe = installed_exe()
+    return "안정판으로 전환", [exe] if exe else None
+
+
+def child_env():
+    """exe 가 자기 실행용으로 바꿔 둔 환경 변수를 뺀 환경. 그대로 넘기면 개발판 파이썬이
+    exe 안의 Qt 파일·PyInstaller 설정을 집어 엉뚱하게 뜰 수 있음"""
+    meipass = getattr(sys, "_MEIPASS", "")
+    root = os.path.normcase(os.path.abspath(meipass)) + os.sep if meipass else None
+    inside = lambda p: bool(root) and (os.path.normcase(os.path.abspath(p)) + os.sep).startswith(root)  # noqa: E731
+    # 사용자가 직접 둔 QT_SCALE_FACTOR 등은 남기고, exe 가 넣은 것과 exe 폴더를 가리키는 값만 뺌
+    env = {k: v for k, v in os.environ.items()
+           if not k.upper().startswith(("_PYI", "_MEI")) and k.upper() != "DOGANI_CODE_DIR"
+           and not (k.upper().startswith(("QT", "QML")) and inside(v))}
+    if "PATH" in env:
+        env["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if p and not inside(p))
+    return env
+
+
+def autostart_command():
+    """자동 실행은 늘 안정판으로: 개발판에서 켜도 설치된 exe 를 적음 (없으면 지금 실행 방식)"""
+    exe = None if getattr(sys, "frozen", False) else installed_exe()
+    return command_line([exe] if exe else self_command())
+
+
+def autostart_value():
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+            return winreg.QueryValueEx(key, APP_NAME)[0]
+    except OSError:
+        return None
 
 
 def is_autostart():
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
-            winreg.QueryValueEx(key, APP_NAME)
-            return True
-    except OSError:
-        return False
+    return autostart_value() is not None
+
+
+def keep_autostart_stable():
+    """예전에 소스에서 켠 자동 실행은 소스 경로가 적혀 있음 → 설치된 exe 로 고쳐 씀 (개발 PC 만)"""
+    if getattr(sys, "frozen", False) or os.environ.get("DOGANI_HOME") or not installed_exe():
+        return   # DOGANI_HOME = 시험·임시 실행: 실제 레지스트리를 건드리지 않음
+    value = autostart_value()
+    if value is not None and value != autostart_command():
+        try:
+            set_autostart(True)
+        except OSError:
+            pass
 
 
 def set_autostart(enable):
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
         if enable:
-            winreg.SetValueEx(key, APP_NAME, 0, winreg.REG_SZ, launch_command())
+            winreg.SetValueEx(key, APP_NAME, 0, winreg.REG_SZ, autostart_command())
         else:
             try:
                 winreg.DeleteValue(key, APP_NAME)
@@ -447,9 +532,23 @@ class Tray(QObject):
             Item("다크 테마", self.emit("toggle_theme"), checked=lambda i: cfg["theme"] == "dark"),
             Item("Windows 시작 시 자동 실행", self.emit("toggle_autostart"), checked=lambda i: is_autostart()),
             pystray.Menu.SEPARATOR,
-            Item(lambda i: liveupdate.version_text(), None, enabled=False),
+            self.version_item(),
             Item("종료", self.emit("quit")),
         ]
+
+    def version_item(self):
+        """버전 줄. 여러 번 누르면 개발자 옵션이 켜지고, 켜지면 같은 줄에 하위 메뉴(전환)가 붙음.
+        메뉴 줄을 따로 늘리지 않아 동료 PC 와 모양이 같음 (소스 실행은 늘 켜짐)"""
+        Item = pystray.MenuItem
+        cfg = self.app.cfg
+        text = lambda i: liveupdate.version_text()  # noqa: E731
+        if not dev_options_on(cfg):
+            return Item(text, self.emit("version_tap"))
+        label, cmd = switch_target(cfg)
+        items = [Item(label, self.emit("switch_build"), enabled=bool(cmd))]
+        if getattr(sys, "frozen", False):
+            items.append(Item("개발자 옵션 숨기기", self.emit("dev_options_off")))
+        return Item(text, pystray.Menu(*items))
 
     def update(self):
         share = self.app.share
@@ -1275,6 +1374,23 @@ class doganiApp(QObject):
         self.bg_result.connect(self.on_bg_result)
         self.team_timer = QTimer(self, interval=TEAM_POLL_MS, timeout=self.poll_team)
 
+    def version_tap(self):
+        """버전 줄을 DEV_TAPS 번 누르면 개발자 옵션이 생김 (예전 휴대폰의 빌드 번호 누르기처럼)"""
+        if dev_options_on(self.cfg):
+            self.tray.notify("이미 개발자 옵션이 켜져 있습니다.")
+            return
+        now = time.monotonic()
+        last = getattr(self, "dev_tap_at", None)
+        self.dev_taps = getattr(self, "dev_taps", 0) + 1 if last is not None and now - last < DEV_TAP_GAP else 1
+        self.dev_tap_at = now
+        left = DEV_TAPS - self.dev_taps
+        if left <= 0:
+            self.dev_taps = 0
+            self.cfg["dev_options"] = True
+            self.tray.notify("개발자 옵션을 켰습니다.\n트레이 메뉴에서 확인할 수 있습니다.")
+        elif left <= 3:
+            self.tray.notify(f"개발자 옵션까지 {left}번 남았습니다.")
+
     def save_later(self):
         self.save_timer.start()
 
@@ -2046,6 +2162,15 @@ class doganiApp(QObject):
                 ov.push_config(theme=cfg["theme"])
         elif name == "toggle_autostart":
             set_autostart(not is_autostart())
+        elif name == "switch_build":
+            cmd = switch_target(cfg)[1]
+            if cmd:   # 메뉴를 연 뒤 파일이 사라졌으면 그대로 둠
+                self.live_update.restart(cmd, child_env() if getattr(sys, "frozen", False) else None)
+            return
+        elif name == "version_tap":
+            self.version_tap()
+        elif name == "dev_options_off":
+            cfg["dev_options"] = False
         elif name == "quit":
             save_config(cfg)
             if share:
@@ -2088,6 +2213,9 @@ def main():
         cfg["port"] = args.port
     if args.name and clean_name(args.name):
         cfg["name"] = clean_name(args.name)
+    if not getattr(sys, "frozen", False):
+        cfg["dev_cmd"] = self_command()   # 안정판 트레이의 "개발판으로 전환" 이 띄울 명령
+        keep_autostart_stable()
     save_config(cfg)
 
     app = doganiApp(qapp, cfg)

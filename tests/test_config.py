@@ -162,6 +162,106 @@ class UnsavedTest(TempHome):
         self.assertEqual(dogani.load_unsaved(), {"k": {"at": 1}})
 
 
+class SwitchBuildTest(unittest.TestCase):
+    """개발자 옵션: 버전 7번 누르기, 안정판 ↔ 개발판 전환 명령, 자동 실행은 늘 안정판, exe 환경 변수 걸러내기"""
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="dogani-switch-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.py = os.path.join(self.tmp, "pythonw.exe")
+        self.script = os.path.join(self.tmp, "dogani.py")
+        self.exe = os.path.join(self.tmp, "dogani.exe")
+        for p in (self.py, self.script, self.exe):
+            open(p, "w").close()
+
+    def frozen(self, on):
+        p = mock.patch.object(sys, "frozen", on, create=True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_dev_command_shape(self):
+        good = [self.py, self.script]
+        self.assertEqual(dogani.dev_command({"dev_cmd": good}), good)
+        for bad in (None, "x", [self.py], [self.py, 3], [self.py, os.path.join(self.tmp, "없음.py")],
+                    [self.py, self.script, self.exe]):
+            self.assertIsNone(dogani.dev_command({"dev_cmd": bad}), bad)
+
+    def test_switch_target(self):
+        self.frozen(True)   # 안정판: 개발판 명령이 적혀 있을 때만 명령
+        self.assertEqual(dogani.switch_target({}), ("개발판으로 전환", None))
+        self.assertEqual(dogani.switch_target({"dev_cmd": [self.py, self.script]}),
+                         ("개발판으로 전환", [self.py, self.script]))
+        self.frozen(False)  # 개발판: 설치된 exe 가 있을 때만 명령
+        with mock.patch.object(dogani, "installed_exe", return_value=None):
+            self.assertEqual(dogani.switch_target({}), ("안정판으로 전환", None))
+        with mock.patch.object(dogani, "installed_exe", return_value=self.exe):
+            self.assertEqual(dogani.switch_target({}), ("안정판으로 전환", [self.exe]))
+
+    def test_dev_options_on(self):
+        self.frozen(True)
+        self.assertFalse(dogani.dev_options_on({}))
+        self.assertFalse(dogani.dev_options_on({"dev_options": "yes"}))
+        self.assertTrue(dogani.dev_options_on({"dev_options": True}))
+        self.frozen(False)   # 소스 실행은 늘
+        self.assertTrue(dogani.dev_options_on({}))
+
+    def test_version_tap(self):
+        self.frozen(True)
+        app = mock.Mock(cfg={})
+        app.mock_add_spec(["cfg", "tray"])
+        tap = lambda: dogani.doganiApp.version_tap(app)  # noqa: E731
+        clock = mock.patch.object(dogani.time, "monotonic")
+        now = clock.start()
+        self.addCleanup(clock.stop)
+        now.return_value = 100.0
+        for _ in range(dogani.DEV_TAPS - 1):
+            tap()
+        self.assertNotIn("dev_options", app.cfg)
+        self.assertEqual(app.tray.notify.call_args[0][0], "개발자 옵션까지 1번 남았습니다.")
+        now.return_value += dogani.DEV_TAP_GAP + 1   # 너무 늦게 누르면 처음부터
+        tap()
+        self.assertNotIn("dev_options", app.cfg)
+        for _ in range(dogani.DEV_TAPS - 1):
+            tap()
+        self.assertIs(app.cfg["dev_options"], True)
+        tap()
+        self.assertEqual(app.tray.notify.call_args[0][0], "이미 개발자 옵션이 켜져 있습니다.")
+
+    def test_keep_autostart_stable(self):
+        self.frozen(False)
+        src = dogani.command_line([self.py, self.script])
+        with mock.patch.dict(os.environ), mock.patch.object(dogani, "installed_exe", return_value=self.exe), \
+                mock.patch.object(dogani, "set_autostart") as setter:
+            os.environ.pop("DOGANI_HOME", None)
+            for value, fixed in ((src, True), (f'"{self.exe}"', False), (None, False)):
+                setter.reset_mock()
+                with mock.patch.object(dogani, "autostart_value", return_value=value):
+                    dogani.keep_autostart_stable()
+                self.assertEqual(setter.called, fixed, value)
+            os.environ["DOGANI_HOME"] = self.tmp   # 시험·임시 실행은 레지스트리를 안 건드림
+            with mock.patch.object(dogani, "autostart_value", return_value=src):
+                dogani.keep_autostart_stable()
+            setter.assert_not_called()
+
+    def test_autostart_stays_stable(self):
+        self.frozen(False)
+        with mock.patch.object(dogani, "installed_exe", return_value=self.exe):
+            self.assertEqual(dogani.autostart_command(), f'"{self.exe}"')
+        with mock.patch.object(dogani, "installed_exe", return_value=None):   # exe 없는 개발 PC 는 소스로
+            self.assertEqual(dogani.autostart_command(), dogani.launch_command())
+
+    def test_child_env_drops_exe_vars(self):
+        mei = os.path.join(self.tmp, "_internal")
+        sibling = mei + "_tools"   # 이름만 비슷한 옆 폴더는 남김
+        env = {"_PYI_APPLICATION_HOME_DIR": mei, "_MEIPASS2": mei, "QT_PLUGIN_PATH": os.path.join(mei, "plugins"),
+               "QTWEBENGINEPROCESS_PATH": os.path.join(mei, "QtWebEngineProcess.exe"), "QT_SCALE_FACTOR": "1.25",
+               "DOGANI_CODE_DIR": mei, "DOGANI_HOME": self.tmp,
+               "PATH": os.pathsep.join([os.path.join(mei, "PySide6"), mei, sibling, r"C:\Windows", ""])}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(sys, "_MEIPASS", mei, create=True):
+            out = dogani.child_env()
+        self.assertEqual(out, {"DOGANI_HOME": self.tmp, "QT_SCALE_FACTOR": "1.25",
+                               "PATH": os.pathsep.join([sibling, r"C:\Windows"])})
+
+
 def make_zip(files, top="dogani-v26.11.21.01"):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:

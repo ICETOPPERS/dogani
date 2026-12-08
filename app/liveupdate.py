@@ -56,7 +56,8 @@ class LiveUpdate(QObject):
         for ov in self.app.windows():
             ov.view.triggerPageAction(QWebEnginePage.WebAction.ReloadAndBypassCache)
 
-    def restart(self):
+    def restart(self, cmd=None, env=None):
+        """지금 프로세스를 끄고 cmd(없으면 자기 자신)를 띄움. 트레이 안정판 ↔ 개발판 전환도 이 길로"""
         # run.bat 으로 실행하면 dogani 는 __main__ 이라 import dogani 하면 한 번 더 로드됨
         dogani = sys.modules.get("dogani") or sys.modules["__main__"]
         app = self.app
@@ -66,7 +67,14 @@ class LiveUpdate(QObject):
         app.tray.stop()
         if MUTEX:
             ctypes.windll.kernel32.CloseHandle(MUTEX)
-        subprocess.Popen(dogani.launch_command(), creationflags=CREATE_NO_WINDOW)
+        try:
+            subprocess.Popen(dogani.command_line(cmd) if cmd else dogani.launch_command(),
+                             env=env, creationflags=CREATE_NO_WINDOW)
+        except OSError:
+            if not cmd:
+                raise
+            # 전환 대상을 못 띄웠으면 자기 자신이라도 다시 띄움 (트레이·서버를 이미 껐으므로)
+            subprocess.Popen(dogani.launch_command(), creationflags=CREATE_NO_WINDOW)
         app.qapp.quit()
 
 
