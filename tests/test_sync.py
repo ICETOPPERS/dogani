@@ -13,6 +13,7 @@ import threading
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app"))
@@ -104,6 +105,18 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(st, 200)
         for who in (self.owner, self.guest):
             self.assertEqual([l["t"] for l in who.call("/schedule")[1]["labels"]], ["@동료", "#A업체"])
+
+    def test_find(self):
+        """태그 찾기: 노트를 읽는 팀원도 같은 결과, 태그가 아닌 값은 400"""
+        st, _ = self.owner.call("/note", {"date": "2026-11-20", "content": "## 교체 #A업체\n- 랙\n## 끝\n", "base_mtime": None})
+        self.assertEqual(st, 200)
+        q = "/find?tag=" + urllib.parse.quote("#A업체")
+        for who in (self.owner, self.guest):
+            st, res = who.call(q)
+            self.assertEqual(st, 200)
+            self.assertEqual([(b["date"], b["text"]) for b in res["blocks"]], [("2026-11-20", "## 교체 #A업체\n- 랙")])
+        self.assertEqual(self.owner.call("/find?tag=" + urllib.parse.quote("@사람"))[0], 400)
+        self.assertEqual(self.owner.call("/month?ym=2026-11")[1]["days"]["2026-11-20"]["tags"], ["#A업체"])
 
     def test_no_token_rejected(self):
         st, _ = Client(self.base, self.host.space_id, token="").call("/sched-doc")

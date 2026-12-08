@@ -317,6 +317,25 @@ got = [ime("ㅎ"), ime("호"), ime("ㄱ", "홍")]
 check("9 조합 중에도 목록 유지 (ㅎ·호·홍ㄱ)", all((g or "").startswith("홍길동") for g in got), repr(got))
 ime("", "ㄱ"); js(A, f"({KEY})('Escape')")
 
+# 10. 태그 찾기: 노트에만 적힌 태그 = 점선 칩, 일정 태그 칩 더블클릭 = 찾은 날짜 표시, Esc = 지움.
+#     할일 창 모아 보기(브리지가 없어 데이터를 직접 넘김): 태그 표시, 덩어리 클릭 = 찾기 끝 + 노트로
+C.reload(); wait(3)
+check("10 노트에만 적힌 태그 = 점선 칩", js(C, "document.querySelectorAll('#cal-tags label.tag-note[data-ntag=\"모름\"]').length") == 1,
+      repr(js(C, "document.getElementById('cal-tags').innerHTML")))
+js(C, "document.querySelector('#cal-tags input[data-tag=\"A업체\"]').closest('label').dispatchEvent(new MouseEvent('dblclick', {bubbles: true}))")
+wait(1)
+FOUND = "Array.from(document.querySelectorAll('#cal-grid .cal-day.find-on')).map((c) => c.dataset.date).join(',')"
+found = js(C, FOUND)
+js(C, "document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}))"); wait(0.3)
+check("10 더블클릭 = 찾은 날짜 표시, Esc = 지움", found == today.isoformat() and js(C, FOUND) == "", repr((found, js(C, FOUND))))
+line0 = doc(A).split("\n")[0]
+js(A, f"App.showFind({{tag: '#A업체', space: 'test', blocks: [{{date: '{today.isoformat()}', line: 0, end: 0, head: false, text: {json.dumps(line0)}}}]}})")
+wait(0.3)
+view = js(A, "JSON.stringify([document.body.classList.contains('finding'), document.getElementById('note-body').offsetHeight, document.querySelectorAll('#find-list .find-tag').length])")
+js(A, "document.querySelector('#find-list .find-item').click()"); wait(1)
+back = js(A, "JSON.stringify([document.body.classList.contains('finding'), document.getElementById('note-body').offsetHeight > 0])")
+check("10 모아 보기 → 덩어리 클릭 = 노트로", view == "[true,0,1]" and back == "[false,true]", repr((view, back)))
+
 stop_server()
 ok = sum(1 for _, o in results if o)
 print(f"\n{ok}/{len(results)} 통과")

@@ -861,6 +861,30 @@ class Bridge(QObject):
         if note:
             note.call("chipDrop", x, y, text)
 
+    @Slot(str)
+    def showFind(self, data_json):
+        """달력에서 찾은 태그 덩어리 {tag, space, blocks} → 할일 창에 모아 보기 (닫혀 있으면 열면서)"""
+        try:
+            data = json.loads(data_json)
+        except ValueError:
+            return
+        if isinstance(data, dict):
+            self.win.app.open_find(data)
+
+    @Slot()
+    def closeFind(self):
+        """달력에서 찾기를 끝냄(Esc) → 할일 창 모아 보기도 닫음"""
+        note = self.win.app.panels.get("note")
+        if note:
+            note.call("closeFind")
+
+    @Slot()
+    def findClosed(self):
+        """할일 창에서 찾기를 끝냄(닫기·Esc·노트로 가기) → 달력의 날짜 표시도 지움"""
+        cal = self.win.app.panels.get("cal")
+        if cal:
+            cal.call("closeFind")
+
     @Slot(bool)
     def watchDragWheel(self, on):
         """할일 손잡이 끌기 시작/끝 → 끄는 동안 휠로 스크롤 (DragWheel)"""
@@ -1146,6 +1170,7 @@ class Overlay(QWidget):
         cfg["mode"] = self.mode
         if self.mode == "note":
             cfg["date"] = self.wcfg.pop("date", None)
+            cfg["find"], self.pending_find = getattr(self, "pending_find", None), None   # 찾기로 연 창 (설정 파일엔 안 남김)
         return cfg
 
     # -- window flags
@@ -1992,6 +2017,16 @@ class doganiApp(QObject):
         else:
             self.win_cfg("note")["date"] = date
             self.show_panel("note")
+
+    def open_find(self, data):
+        """태그 찾기 결과를 할일 창에 (이미 열려 있으면 그대로, 닫혀 있으면 열고 다 읽은 뒤 js_config 로)"""
+        win = self.panels.get("note")
+        if win:
+            win.show()
+            win.raise_()
+            win.call("showFind", data)
+        else:
+            self.show_panel("note").pending_find = data
 
     def open_task(self, date, line, raw):
         """달력에서 할일 클릭 → 할일 창에서 그 노트의 그 줄을 강조 (창이 닫혀 있으면 그 날짜로 열기만)"""

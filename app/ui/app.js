@@ -353,11 +353,19 @@
       `${PERSON_ICON}<span class="chip-t">${esc(m)}${meMark(m)}</span></label>`).join("") +
       `<label class="no-tag"><input type="checkbox" data-mem=""${state.calHidden.has(NO_MEMBER) ? "" : " checked"}>멤버 없는 일정</label>`;
   }
+  /** 보이는 달 노트에 적힌 #태그 중 일정에 없는 것 (점선 칩 = 필터가 아니라 찾기만. /month 의 days[].tags) */
+  function noteOnlyTags(evTags) {
+    const set = new Set();
+    if (monthData.key === state.base + "|" + state.calYM) for (const d of Object.values(monthData.days || {})) for (const t of d.tags || []) set.add(t.slice(1));
+    for (const t of evTags) set.delete(t);
+    return [...set].sort((a, b) => a.localeCompare(b, "ko"));
+  }
   function renderTagFilter() {
-    const box = $("cal-tags"), tags = shownTags();
-    box.hidden = !tags.length && !state.calHidden.has(NO_TAG);
+    const box = $("cal-tags"), tags = shownTags(), notes = noteOnlyTags(tags);
+    box.hidden = !tags.length && !notes.length && !state.calHidden.has(NO_TAG);
     box.innerHTML = tags.map((t) => `<label class="tag-chip" style="--tc:${tagColor(t)}"><input type="checkbox" data-tag="${esc(t)}"${state.calHidden.has("#" + t) ? "" : " checked"}>` +
       `<span class="chip-t">${esc(t)}</span></label>`).join("") +
+      notes.map((t) => `<label class="tag-chip tag-note" style="--tc:${tagColor(t)}" data-ntag="${esc(t)}"><span class="chip-t">${esc(t)}</span></label>`).join("") +
       `<label class="no-tag"><input type="checkbox" data-tag=""${state.calHidden.has(NO_TAG) ? "" : " checked"}>태그 없는 일정</label>`;
   }
 
@@ -911,6 +919,7 @@
   }
 
   function showNote(date) {
+    if (find.tag) endFind(true);   // 다른 노트로 가면 찾기 끝
     note.exit();
     state.noteDate = date;
     setProgress(0, 0);
@@ -952,6 +961,7 @@
     if (r.html !== lastMonthHtml) { lastMonthHtml = r.html; $("cal-grid").innerHTML = r.html; CAL.fitCells($("cal-grid")); evSel.clear(); }   // 다시 그리면 번호가 바뀌어 선택 풂
     renderTagFilter();
     renderMemberFilter();
+    markFind();
     showPin();   // 다시 그리면 강조가 지워지므로 편집기에서 누른 칩 강조를 다시 칠함
     $("cal-footer").textContent = monthData.failed || `노트 ${r.notes}개 · 완료 ${r.done}/${r.total}`;
   }
@@ -1927,7 +1937,101 @@
     if (errs.length) alert("일정에 더하지 못했습니다.\n" + errs.join("\n"));
   }
   // Esc = 고른 것 모두 풂 (달력 일정·칩, 할일 창 노트 칩: 칩을 누르면 편집기 포커스가 없어 편집기 Esc 가 안 받음)
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") { clearChipSel(); clearEvSel(); if (note.editor) note.editor.unpin(); } });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    clearChipSel(); clearEvSel();
+    if (note.editor) note.editor.unpin();
+    if (find.tag) endFind(true);
+  });
+
+  // ------------------------------------------------------------ 태그 찾기 (SPEC 「태그 찾기」)
+  // 달력 태그 칩 더블클릭(노트에만 적힌 점선 칩은 클릭) → 서버가 그 태그 덩어리를 모아 줌 → 달력엔 그 날짜 표시, 할일 창엔 모아 보기.
+  // 어느 창에서든 닫기·Esc·노트로 가기 = 둘 다 끝 (브리지 showFind·closeFind·findClosed)
+  const find = { tag: null, dates: new Set() };
+  /** 달력 칸에 찾은 날짜 표시 (다시 그린 뒤에도 부름) */
+  function markFind() {
+    for (const c of $("cal-grid").querySelectorAll(".cal-day[data-date]")) c.classList.toggle("find-on", find.dates.has(c.dataset.date));
+  }
+  async function startFind(tag) {
+    if (!state.base) return;
+    let res;
+    try {
+      res = await api("/find?tag=" + encodeURIComponent("#" + tag));
+    } catch (e) {
+      // 예전 버전 호스트는 이 API 가 없음
+      return alert("태그를 찾지 못했습니다.\n(" + (e.code === "http" || e.message === "not found" ? "그 스페이스의 dogani 버전이 낮습니다." : errorText(e)) + ")");
+    }
+    find.tag = res.tag;
+    find.dates = new Set(res.blocks.map((b) => b.date));
+    markFind();
+    if (bridge && bridge.showFind) bridge.showFind(JSON.stringify({ tag: res.tag, space: state.space.key, blocks: res.blocks }));
+  }
+  /** 찾기 끝: 달력 표시·모아 보기를 지움. tell = 다른 창에도 알림 */
+  function endFind(tell) {
+    const was = find.tag;
+    find.tag = null;
+    find.dates = new Set();
+    if (state.mode === "cal") markFind();
+    else closeFindView();
+    if (tell && was && bridge) (state.mode === "cal" ? bridge.closeFind : bridge.findClosed).call(bridge);
+  }
+  $("cal-tags").addEventListener("dblclick", (e) => {
+    const i = e.target.closest("label") && e.target.closest("label").querySelector("input[data-tag]");
+    if (i && i.dataset.tag) startFind(i.dataset.tag);
+  });
+  $("cal-tags").addEventListener("click", (e) => {
+    const l = e.target.closest("label.tag-note");
+    if (l && !e.ctrlKey) startFind(l.dataset.ntag);
+  });
+
+  // 할일 창 모아 보기: 읽기만. 덩어리를 누르면 그 노트의 그 줄로 (찾기 끝)
+  const FIND_LINE = [
+    [/^(#{1,6})[ \t]+(.*)$/, (m) => ({ cls: "fl-h fl-h" + m[1].length, text: m[2] })],
+    [/^(\s*)[-*+]\s+\[(.)\]\s?(.*)$/, (m) => ({ ind: m[1], cls: "fl-task" + (m[2] === " " ? "" : m[2] === ">" ? " later" : " done"), text: m[3] })],
+    [/^(\s*)-#\s(.*)$/, (m) => ({ ind: m[1], cls: "fl-sub", text: m[2] })],
+    [/^(\s*)([-*+]|\d+[.)])\s+(.*)$/, (m) => ({ ind: m[1], cls: "fl-li", mark: /\d/.test(m[2]) ? m[2] : "•", text: m[3] })],
+    [/^(\s*)>\s?(.*)$/, (m) => ({ ind: m[1], cls: "fl-quote", text: m[2] })],
+  ];
+  function findLineHtml(line, tag) {
+    if (!line.trim()) return '<div class="fl fl-gap"></div>';
+    let o = { cls: "fl-p", text: line.trim() };
+    for (const [re, f] of FIND_LINE) { const m = line.match(re); if (m) { o = f(m); break; } }
+    const ind = o.ind ? Math.floor(o.ind.replace(/\t/g, "    ").length / 2) : 0;
+    // 찾은 태그만 표시: 인라인 변환이 태그를 통째로 <span class="tag"> 로 감싸므로 그 span 이 정확히 이 태그인 것만
+    const body = NoteMarkdown.inline(o.text).split(`<span class="tag">${esc(tag)}</span>`).join(`<span class="tag find-tag">${esc(tag)}</span>`);
+    const mark = o.cls.startsWith("fl-task") ? '<span class="fl-box"></span>' : o.mark ? `<span class="fl-mark">${esc(o.mark)}</span>` : "";
+    return `<div class="fl ${o.cls}" style="--ind:${ind}">${mark}<span class="fl-t">${body}</span></div>`;
+  }
+  let findData = null;
+  function showFind(data) {
+    if (state.mode !== "note" || !data || !state.space || data.space !== state.space.key) return;
+    note.exit();
+    findData = data;
+    find.tag = data.tag;
+    const days = new Set(data.blocks.map((b) => b.date)).size;
+    $("find-title").textContent = data.tag;
+    $("find-count").textContent = data.blocks.length ? `노트 ${days}개 · ${data.blocks.length}곳` : "";
+    $("find-list").innerHTML = data.blocks.length ? data.blocks.map((b, k) => {
+      const d = CAL.parseISO(b.date);
+      return `<div class="find-item" data-k="${k}"><div class="find-date">${d.getFullYear()}. ${d.getMonth() + 1}. ${d.getDate()}. (${CAL.WD[d.getDay()]})</div>` +
+        b.text.split("\n").map((l) => findLineHtml(l, data.tag)).join("") + "</div>";
+    }).join("") : '<div class="find-empty">이 태그가 적힌 노트가 없습니다.</div>';
+    $("find-list").scrollTop = 0;
+    document.body.classList.add("finding");
+    $("note-find").hidden = false;
+  }
+  function closeFindView() {
+    findData = null;
+    $("note-find").hidden = true;
+    document.body.classList.remove("finding");
+  }
+  $("find-close").addEventListener("click", () => endFind(true));
+  $("find-list").addEventListener("click", (e) => {
+    const it = e.target.closest(".find-item"), b = it && findData && findData.blocks[+it.dataset.k];
+    if (!b || e.target.closest("a[href]")) return;
+    endFind(true);
+    App.showTask(b.date, b.line, b.text.split("\n")[0]);
+  });
   /** 일정 ev 에 칩이 이미 다 붙었나 (근태의 태그는 셈에서 뺌) */
   const evHasChips = (ev, items) => items.every((c) => c.kind === "tag"
     ? ev.off || (ev.tags || []).includes(c.name)
@@ -2245,6 +2349,7 @@
       }
 
       if (moved) {
+        if (find.tag) endFind(false);   // 찾기는 그 스페이스 노트 기준 (다른 창도 같이 옮겨 감)
         labelCache = null;
         if (note.editor) note.editor.unpin();   // 다른 스페이스 노트 = 다른 칩 기준 → 달력 강조도 풂
         state.writable = false;
@@ -2260,6 +2365,7 @@
         if (sig !== state.schedSig) { state.schedSig = sig; loadOtherSchedules(); }
       }
       if (state.mode === "note" && (first || moved)) showNote(first ? cfg.date || state.today : state.noteDate);
+      if (cfg.find) showFind(cfg.find);   // 닫혀 있던 할일 창을 찾기로 연 때
       if (state.mode === "cal") {
         if (cfg.noteDate) state.noteDate = cfg.noteDate;
         if (first) { state.calYM = state.noteDate.slice(0, 7); setCalView("month"); }
@@ -2280,6 +2386,10 @@
       const i = note.lines[line] === raw ? line : note.lines.indexOf(raw);
       note.editor.highlightLine(i < 0 ? line : i);
     },
+    /** 달력에서 찾은 태그 덩어리를 할일 창에 모아 보임 {tag, space, blocks} */
+    showFind(data) { showFind(data); },
+    /** 다른 창에서 찾기를 끝냄 (달력 Esc → 할일 창, 할일 창 닫기 → 달력) */
+    closeFind() { if (find.tag) endFind(false); },
     /** 할일 창의 ‹ › 오늘 (step: -1 / 1 / 0) */
     step(step) {
       if (state.mode !== "note") return;

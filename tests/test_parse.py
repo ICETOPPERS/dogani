@@ -5,7 +5,9 @@ Python↔JS 가 같아야 하는 줄은 fixtures/shared.json 에 두고 shared.t
 import datetime as dt
 import json
 import os
+import shutil
 import sys
+import tempfile
 import threading
 import unittest
 
@@ -195,6 +197,36 @@ class NoteTest(unittest.TestCase):
             {"t": "@홍길동", "n": 2, "last": "2026-12-02"},
             {"t": "#A업체", "n": 1, "last": "2026-12-01"},
         ])
+
+    def test_note_blocks(self):
+        """태그 찾기 덩어리: 제목 = 같은·윗 단계 다음 제목 전까지(아랫 제목 포함, 끝 빈 줄 뺌), 본문 줄 = 더 들여 쓴 아랫줄까지.
+        이미 든 덩어리 안의 태그·코드 블록 안 글자는 따로 안 셈, 뒤에 글자가 이어진 태그는 다른 태그"""
+        text = ("# 12월 9일\n"
+                "## 서버 교체 #A업체\n- [ ] 랙 자리\n### 견적\n메모 #A업체\n\n"   # 1~4
+                "## 다른 일\n"
+                "- 전화함 #A업체\n  - 내일 다시\n\t- 회신 대기\n- 끝 #A업체2\n"   # 7~9
+                "```\n#A업체 코드\n```\n"
+                "#### 작은 #A업체\n본문\n## 마지막 `#A업체`")                    # 14~15
+        self.assertEqual(server.note_blocks(text, "#A업체"), [(1, 4, True), (7, 9, False), (14, 15, True)])
+        self.assertEqual(server.note_blocks(text, "#없음"), [])
+        self.assertEqual(server.note_blocks("끝 줄 #A업체", "#A업체"), [(0, 0, False)])
+
+    def test_find(self):
+        """찾기: 태그 목록으로 거른 노트만 읽고 최근 노트부터, 덩어리 글자 그대로 (CRLF 는 LF)"""
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        for name, body in (("261201.md", "## 일 #A업체\r\n- 했음\r\n"), ("261203.md", "- 전화 #A업체\n- 다른\n"),
+                           ("261202.md", "#B 만\n")):
+            with open(os.path.join(tmp, name), "w", encoding="utf-8", newline="") as f:
+                f.write(body)
+        store = server.NoteStore()
+        store.set_root(tmp)
+        store.refresh()
+        self.assertEqual(store.find("#A업체"), [
+            {"date": "2026-12-03", "line": 0, "end": 0, "head": False, "text": "- 전화 #A업체"},
+            {"date": "2026-12-01", "line": 0, "end": 1, "head": True, "text": "## 일 #A업체\n- 했음"},
+        ])
+        self.assertEqual(store.month(2026, 12)["2026-12-02"], {"done": 0, "total": 0, "tags": ["#B"]})
 
     def test_dated_tasks(self):
         text = ("- [ ] **보고** [[링크]] 🛫 2026-11-25 📅 2026-11-20\n"   # 거꾸로 = 바꿈

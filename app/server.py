@@ -160,6 +160,49 @@ def note_labels(text):
     return list(out)
 
 
+# 태그 찾기의 덩어리 (SPEC 「태그 찾기」): 제목에 단 태그는 그 제목 아래 통째, 본문 줄의 태그는 그 줄과 더 들여 쓴 아랫줄
+HEADING_RE = re.compile(r"^(#{1,6})[ \t]")
+FIND_MAX = 500   # 한 번에 돌려줄 덩어리 수 (태그를 매일 쓰면 끝없이 길어짐. 최근 것부터)
+
+
+def _indent(line):
+    return len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip(" "))
+
+
+def note_blocks(text, tag):
+    """노트에서 tag(#포함)가 걸린 덩어리 → [(시작 줄, 끝 줄(포함), 제목 여부)].
+    제목 = 같은·윗 단계 다음 제목 전까지(아랫 제목 포함), 본문 줄 = 빈 줄·같은 들여쓰기 전까지의 아랫줄.
+    이미 든 덩어리 안의 태그는 따로 세지 않고, 코드 블록 안 글자는 태그로 안 봄. 끝 빈 줄은 뺌"""
+    lines = text.split("\n")
+    heads, code, in_fence = {}, set(), False
+    for i, line in enumerate(lines):
+        if FENCE_RE.match(line):
+            code.add(i)
+            in_fence = not in_fence
+        elif in_fence:
+            code.add(i)
+        elif m := HEADING_RE.match(line):
+            heads[i] = len(m[1])
+    out, i = [], 0
+    while i < len(lines):
+        if i in code or tag not in (m[1] for m in LABEL_RE.finditer(CODE_SPAN_RE.sub(" ", lines[i]))):
+            i += 1
+            continue
+        if i in heads:
+            end = next((j for j in range(i + 1, len(lines)) if heads.get(j, 7) <= heads[i]), len(lines)) - 1
+        else:
+            end, ind = i, _indent(lines[i])
+            for j in range(i + 1, len(lines)):
+                if j in heads or not lines[j].strip() or _indent(lines[j]) <= ind:
+                    break
+                end = j
+        while end > i and not lines[end].strip():
+            end -= 1
+        out.append((i, end, i in heads))
+        i = end + 1
+    return out
+
+
 class NoteStore:
     """todo 폴더를 주기적으로 스캔해서 날짜→파일 매핑과 완료 통계를 유지."""
 
@@ -304,6 +347,26 @@ class NoteStore:
                     s["last"] = max(s["last"], d.isoformat())
         return sorted(stats.values(), key=lambda s: (s["last"], s["n"]), reverse=True)
 
+    def find(self, tag):
+        """tag(#포함)가 걸린 덩어리 (note_blocks) → [{date, line, end, head, text}] 최근 노트부터, 한 노트 안은 위에서부터.
+        태그 목록(labels)으로 걸러 그 노트만 다시 읽음. FIND_MAX 개까지"""
+        with self.lock:
+            hits = sorted(((d, self.files[d][0]) for d, ls in self.labels.items() if tag in ls and d in self.files),
+                          reverse=True)
+        out = []
+        for d, path in hits:
+            try:
+                text = read_text(path).replace("\r\n", "\n")
+            except OSError:
+                continue
+            lines = text.split("\n")
+            for s, e, head in note_blocks(text, tag):
+                out.append({"date": d.isoformat(), "line": s, "end": e, "head": head,
+                            "text": "\n".join(lines[s:e + 1])})
+                if len(out) >= FIND_MAX:
+                    return out
+        return out
+
     def prev_note(self, d):
         """d 이전에 있는 가장 최근 노트(빈 노트 제외) 날짜 (어제 노트 복사용)"""
         with self.lock:
@@ -399,11 +462,15 @@ class NoteStore:
 
     def month(self, year, month):
         with self.lock:
-            return {
-                d.isoformat(): {"done": s[0], "total": s[1]}
-                for d, s in self.summary.items()
-                if d.year == year and d.month == month
-            }
+            out = {}
+            for d, s in self.summary.items():
+                if d.year == year and d.month == month:
+                    out[d.isoformat()] = day = {"done": s[0], "total": s[1]}
+                    # 그날 노트의 #태그 (달력 태그 칩 줄에 노트에만 적힌 태그도 보이게. 찾기 시작점)
+                    tags = [t for t in self.labels.get(d, ()) if t[0] == "#"]
+                    if tags:
+                        day["tags"] = tags
+            return out
 
 
 def publish(store, hub):
@@ -640,6 +707,12 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/month":
             y, m = map(int, qs["ym"][0].split("-"))
             self._send_json({"ym": f"{y:04d}-{m:02d}", "days": store.month(y, m)})
+        elif path == "/find":
+            # 태그 찾기: 노트 본문을 읽는 /note 와 같은 권한 (팀원도 읽음)
+            tag = qs["tag"][0]
+            if not LABEL_RE.fullmatch(tag) or tag[0] != "#":
+                raise ValueError
+            self._send_json({"tag": tag, "blocks": store.find(tag)})
         else:
             self._send_json({"error": "not found"}, 404)
 

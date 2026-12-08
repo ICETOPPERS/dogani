@@ -53,6 +53,11 @@
         </div>
         <div class="sched-row" id="note-sched" hidden></div>
         <article id="note-body" class="markdown-rendered"></article>
+        <!-- 태그 찾기 모아 보기 (읽기만, app.js showFind). 열려 있는 동안 진행 막대·도구·본문을 가림 -->
+        <section id="note-find" class="note-find" hidden>
+          <div class="find-head"><span class="find-title" id="find-title"></span><span class="find-count" id="find-count"></span><button class="text-btn" id="find-close">닫기</button></div>
+          <div class="find-list" id="find-list"></div>
+        </section>
         <footer class="view-footer" id="note-footer"></footer>
       </div>
 

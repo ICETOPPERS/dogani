@@ -71,6 +71,10 @@ Windows 전용 단일 프로그램. 노트 서버, 오버레이 뷰어, 트레�
   - `#`: 글자·숫자·`_`·`-`·`/`, 숫자만은 태그 아님. 제목 `# ` 은 띄어 쓰므로 해당 없음.
   - `@`: 글자나 `_` 로 시작하고 글자·숫자·`_`·`-` 까지 (`a@b.com`·`@3시` 는 이름 아님). 끝에 `#16진수 4~8자` 가 붙으면 같은 이름 팀원 구분 표시로 같이 읽음 (`@홍길동#a1b2`).
   - 서버는 노트마다 코드 블록·인라인 코드 밖의 것을 모아(`note_labels`) `/schedule` 의 `labels` 로 보냄. 칩 판정·자동완성은 7절 "노트 칩".
+- 태그 찾기 덩어리 (`server.note_blocks`): 노트는 제목 단위 덩어리로 나뉨. 태그가 걸린 덩어리만 찾기 결과가 됨.
+  - 제목 줄(`#`~`######` 뒤 띄어쓰기)에 태그 = 그 제목부터 같은 단계나 더 큰 다음 제목 전까지 (아랫 단계 제목 포함).
+  - 본문 줄에 태그 = 그 줄과, 빈 줄·제목·같은 들여쓰기가 나오기 전까지 더 들여 쓴 아랫줄 (목록의 하위 줄).
+  - 이미 든 덩어리 안의 태그는 따로 세지 않음. 코드 블록·인라인 코드 안의 글자는 태그가 아님. 덩어리 끝 빈 줄은 뺌. 태그는 글자 그대로 비교(`#A업체` 와 `#A업체2` 는 다름).
 
 ### 3.2 일정 파일
 
@@ -146,7 +150,8 @@ Ed25519 개인키 `sign_key` 와 초대장 목록 `invites` 를 둠. 호스트 �
 | `/api/s/<id>/info` | GET | 이름·쓰기 가능 여부·오늘 날짜 |
 | `/api/s/<id>/events` | GET | SSE: `hello`, `changed`, `schedule`, `reload`, 15초마다 `ping` |
 | `/api/s/<id>/note?date=` | GET/POST | 노트 읽기·저장. `base_mtime` 이 다르면 409, `null` 이면 새 파일로 씀 |
-| `/api/s/<id>/month?ym=` | GET | 날짜별 완료/전체 |
+| `/api/s/<id>/month?ym=` | GET | 날짜별 완료/전체, 그날 노트의 `#태그` `tags`(있을 때만) |
+| `/api/s/<id>/find?tag=` | GET | 태그 찾기: `#태그` 가 걸린 덩어리 `blocks`([{date, line, end, head, text}], 최근 노트부터, 최대 500). 권한은 노트 읽기와 같음. 태그가 아니면 400 |
 | `/api/s/<id>/schedule` | GET | 일정 `events`(작성자 이름 `who`), 장식 `decos`, 날짜 붙은 할일 `tasks`(주인만, 팀원은 `[]`), 팀원 이름 `members`, 멤버 그룹 `groups`([{name, members:[{name, perm}]}], 사이드바 그룹 칩·미리보기), 노트에 쓴 `#태그`·`@이름` `labels`([{t, n: 적힌 노트 수, last: 마지막 노트 날짜}], 최근 것부터. 팀원에게도 보냄) |
 | `/api/s/<id>/sched-doc` | GET/POST | 일정 파일 원문 읽기·저장. 규칙은 `/note` 와 같음 |
 
@@ -254,6 +259,11 @@ Ed25519 개인키 `sign_key` 와 초대장 목록 `invites` 를 둠. 호스트 �
 - 태그 칩 우클릭 = 이름 일괄 변경. 그 태그 일정이 있고 쓸 수 있는(연결됨·쓰기 권한) 모든 스페이스 일정 파일에서 `#옛이름` 토큰을 `#새이름` 으로 바꿈 (앞뒤가 줄 처음·공백·쉼표인 것만, 이미 있는 이름이면 합쳐짐). 한 번의 Ctrl+Z 로 되돌림. 노트 안 할일 제목의 태그는 바꾸지 않음.
 - 멤버 칩 우클릭 = 스페이스 멤버가 아닌 이름(점선 칩)이면 내 PC 스페이스 새 초대장을 만들어 복사함 (브리지 `inviteFor`). 내 PC 스페이스가 여럿이면 고르게 하고, 그 이름 일정이 있는 스페이스를 앞에 둠. 초대장은 이름과 묶이지 않으며 참여할 때 정한 이름으로 멤버가 됨.
 - 여러 스페이스에 같은 줄이 있으면 하나로 그림.
+- 태그 찾기: 태그 칩 더블클릭 = 지금 스페이스의 노트 전체에서 그 태그 덩어리(3.1절)를 찾음. 보이는 달 노트에만 적힌 태그(일정에 없는 것)는 점선 태그 칩으로 태그 줄 끝에 보이고, 필터가 아니라 클릭 = 찾기 (`/month` 의 `tags`).
+  - 달력은 찾은 날짜 칸에 테두리(`find-on`), 할일 창은 모아 보기(`#note-find`, 닫혀 있으면 열면서)를 띄움 (브리지 `showFind` → `App.open_find` → 할일 창 `App.showFind`).
+  - 모아 보기는 읽기만: 날짜·덩어리 줄(제목·할일 네모·목록·인용·작은 설명 모양만), 찾은 태그 표시. 덩어리 클릭 = 그 노트의 그 줄을 강조(`showTask`).
+  - 끝: 모아 보기 닫기·Esc·덩어리 클릭·다른 노트로 가기·스페이스 바꾸기, 달력 Esc. 한쪽이 끝나면 다른 창도 지움 (브리지 `closeFind`·`findClosed` → `App.closeFind`).
+  - 예전 버전 호스트(`/find` 없음)는 낮은 버전이라고 알림.
 - 일정 팝업에서 스페이스를 여러 개 고르면 각 스페이스 파일에 저장함. 수정, 삭제, 옮기기는 모든 사본에 적용함.
 
 ## 8. 한계
@@ -285,17 +295,17 @@ Ed25519 개인키 `sign_key` 와 초대장 목록 `invites` 를 둠. 호스트 �
 
 | 파일 | 보는 것 |
 |---|---|
-| `test_sync.py` | 실제 `ShareServer` 를 띄워 HTTP 로 주인·팀원 흉내: 권한(주인 비밀값·LAN IP·토큰·read/write·그룹·기본 권한), `tasks` 주인만, 노트 `labels`, 내 초대장 참여 거부, 409 충돌·동시 저장, `~id` 꼬리표, 같은 이름 팀원의 요청자 기준 이름, SSE, 깨진 `space.json`·`team.json` |
+| `test_sync.py` | 실제 `ShareServer` 를 띄워 HTTP 로 주인·팀원 흉내: 권한(주인 비밀값·LAN IP·토큰·read/write·그룹·기본 권한), `tasks` 주인만, 노트 `labels`, `/find`(팀원도 같음·태그 아니면 400), 내 초대장 참여 거부, 409 충돌·동시 저장, `~id` 꼬리표, 같은 이름 팀원의 요청자 기준 이름, SSE, 깨진 `space.json`·`team.json` |
 | `test_twopc.py` | PC A·B 가 각자 `ShareServer` 를 띄우고 B 는 앱의 `http_json`·`host_proof`·`find_host` 로 A 에 붙음: 참여 응답, 내 초대장 거부, 401(토큰 없음·남의 스페이스 토큰·내보냄), 보기만·그룹 변경 SSE 알림, `@팀원` 이름 바꾸기, 바뀐 IP 다시 찾기(서명 확인) |
 | `test_auth.py` | `TeamHost`·`JoinGate` 직접: 초대장 만료·다시 초대(`min_iat`)·토큰·`/hello` 서명 제한·참여 잠금, 같은 이름 팀원의 보이는 이름·`~id` |
-| `test_parse.py` | `schedule.parse_line`·`stamp`·`~id` 붙이기, 노트 할일·파일 이름·`#태그`·`@이름` 모으기, `holidays._clean`, 공용 정답(`fixtures/shared.json`) |
+| `test_parse.py` | `schedule.parse_line`·`stamp`·`~id` 붙이기, 노트 할일·파일 이름·`#태그`·`@이름` 모으기, 태그 찾기 덩어리(`note_blocks`·`find`·`month` 의 `tags`), `holidays._clean`, 공용 정답(`fixtures/shared.json`) |
 | `test_config.py` | `load_config`·예전 설정 옮기기·`unsaved.json`, `updater.stage`·태그 목록·런처 설치 파일 업데이트, 개발자 옵션(버전 누르기·전환 명령·자동 실행·환경 변수), `app/*.py` 의 import ⊆ `deps.py` |
 | `test_launcher.py` | 받은 코드가 import·`main()` 중에 죽을 때 내장 코드로 넘어가기, `app.bad`, `launcher.log` |
 | `test_sign.py` | `codesign` 서명·확인, 서명이 조금이라도 다르면 안 받기, `tools/sign_release.py` → `git archive` zip → 받기 왕복 |
 | `test_release.py` | `tools/release.py`: CHANGELOG 절 읽기, 태그 메시지(평문) 만들기, 다음 버전 이름, 태그↔CHANGELOG 비교 |
 | `merge3.test.mjs` | 노트 줄 단위 3-way 합치기 (`app.js` `merge3`) |
 | `shared.test.mjs` | `@이름` 비교·근태 판정·정규식·노트 `#태그`·`@이름`·할일 수·태그 이름 바꾸기, 공용 정답의 JS 쪽 |
-| `e2e_ui.py` | 화면 A·B: 다른 줄 동시 편집, 같은 줄 충돌 확인, 끊긴 동안 읽기 전용·보관 후 합쳐 저장, `unsaved.json`, 새 노트 동시 생성, `base_mtime` 409, 노트 칩(아는 것만 칩·자동완성 Tab·칩 뒤 Backspace·앞 Delete·달력 칩 놓기·고르기·키보드로 들어가기·한글 조합 중 목록), 달력 강조 풀기 |
+| `e2e_ui.py` | 화면 A·B: 다른 줄 동시 편집, 같은 줄 충돌 확인, 끊긴 동안 읽기 전용·보관 후 합쳐 저장, `unsaved.json`, 새 노트 동시 생성, `base_mtime` 409, 노트 칩(아는 것만 칩·자동완성 Tab·칩 뒤 Backspace·앞 Delete·달력 칩 놓기·고르기·키보드로 들어가기·한글 조합 중 목록), 달력 강조 풀기, 태그 찾기(점선 칩·더블클릭 날짜 표시·Esc·모아 보기 → 노트로) |
 
 - `e2e_ui.py` 는 QtWebEngine 이 필요해 `unittest discover` 에 걸리지 않게 이름을 `test_` 로 시작하지 않음.
 - JS 시험은 `app.js`·`calendar.js` 에서 원본 함수를 잘라 실행함 (복사본을 두지 않음). 함수 이름이나 경계 주석을 바꾸면 시험이 "찾지 못함" 으로 깨지므로 같이 고침.
