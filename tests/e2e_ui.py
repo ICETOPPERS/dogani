@@ -11,6 +11,7 @@ sys.path.insert(0, APP)
 os.chdir(APP)
 
 from PySide6.QtCore import QObject, QTimer, QUrl, QEventLoop
+from PySide6.QtGui import QInputMethodEvent
 from PySide6.QtWidgets import QApplication
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWebEngineCore import QWebEnginePage
@@ -233,6 +234,88 @@ def post(path, body):
 check("6 노트 null + 파일 있음 → 409", post("/note", {"date": today.isoformat(), "content": "z", "base_mtime": None}) == 409)
 check("6 일정 null + 파일 있음 → 409", (post("/sched-doc", {"content": "", "base_mtime": None}) if True else 0) in (200, 409))
 check("6 base_mtime 키 없음(예전 방식) → 덮어씀", post("/note", {"date": today.isoformat(), "content": "z\n"}) == 200)
+
+# 7. 노트 #태그·@이름 칩: 일정에 있는 것만 칩, 자동완성(Tab), 칩 뒤 Backspace = 글자로 풀기, 앞 Delete = 통째로, 달력 칩 놓기
+with open(os.path.join(SPACE, "2026일정.md"), "w", encoding="utf-8") as fh:
+    fh.write(f"{today:%y%m%d}, 통화, #A업체 @홍길동\n")
+write_file("통화 @홍길동 #A업체 @3시 #모름\n"); wait(2.5)
+reload_views(A)
+wait(1)
+CHIPS = "Array.from(document.querySelectorAll('#note-body .cm-chip')).map((c) => c.dataset.label).join(',')"
+check("7 아는 것만 칩", js(A, CHIPS) == "@홍길동,#A업체", repr(js(A, CHIPS)))
+KEY = "(k) => window.__dogani.note.editor.view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', {key: k, bubbles: true, cancelable: true}))"
+add(A, 0, " @홍"); wait(0.6)
+opts = js(A, "Array.from(document.querySelectorAll('.cm-tooltip-autocomplete li')).map((l) => l.textContent).join(',')")
+check("7 @홍 → 목록에 홍길동", (opts or "").startswith("홍길동"), repr(opts))
+js(A, f"({KEY})('Tab')"); wait(0.3)
+check("7 Tab = 첫 결과 + 띄어쓰기", doc(A) == "통화 @홍길동 #A업체 @3시 #모름 @홍길동 \n", repr(doc(A)))
+# 줄 끝 칩 바로 뒤로 커서(옮기기만) → 칩, Backspace = 글자로 풀기
+A.activateWindow(); A.setFocus()
+js(A, "(() => { const e = window.__dogani.note.editor; e.focus(e.getDoc().indexOf(' \\n')); })()"); wait(0.3)
+n_before = len(js(A, CHIPS).split(","))
+js(A, f"({KEY})('Backspace')"); wait(0.5)
+# 칩이 글자로 보이는 건 포커스가 있을 때만 (offscreen 은 포커스를 못 받는 때가 있어 그때는 글자가 그대로인지만 봄)
+focused = js(A, "window.__dogani.note.editor.hasFocus()")
+check("7 칩 뒤 Backspace = 지우지 않고 글자로", doc(A) == "통화 @홍길동 #A업체 @3시 #모름 @홍길동 \n" and
+      (not focused or len(js(A, CHIPS).split(",")) == n_before - 1), repr((doc(A), js(A, CHIPS), focused)))
+check("7 풀면 목록이 다시 뜸", bool(js(A, "document.querySelectorAll('.cm-tooltip-autocomplete li').length")))
+js(A, f"({KEY})('Escape')"); wait(0.2)
+js(A, "(() => { const e = window.__dogani.note.editor; e.focus(e.getDoc().indexOf('#A업체')); })()"); wait(0.3)
+js(A, f"({KEY})('Delete')"); wait(0.5)
+check("7 칩 앞 Delete = 통째로 지움", doc(A) == "통화 @홍길동  @3시 #모름 @홍길동 \n", repr(doc(A)))
+blur(A); wait(2)
+drop = js(A, """(() => { const e = window.__dogani.note.editor, v = e.view, c = v.coordsAtPos(v.state.doc.toString().indexOf('@3시') + 1);
+  return e.labelDrop(c.left, (c.top + c.bottom) / 2, '#A업체'); })()""")
+wait(1.5)
+f = read_file()
+check("7 달력 칩 놓기 = 낱말 뒤에 띄어 넣고 저장", drop is True and f == "통화 @홍길동  @3시 #A업체 #모름 @홍길동 \n", repr((drop, f)))
+# 칩 고르기 (DESIGN.md 10절): 같은 이름 칩이 둘이어도 누른 것만, 다시 눌러도 그대로, Ctrl+클릭 = 더하기·빼기, Esc = 모두 풂
+CLICK = "((i, ctrl) => document.querySelectorAll('#note-body .cm-chip')[i].dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true, button: 0, ctrlKey: ctrl})))"
+ON = "Array.from(document.querySelectorAll('#note-body .cm-chip')).map((c) => c.classList.contains('chip-on') ? 1 : 0).join('')"
+js(A, f"{CLICK}(0, false)"); wait(0.3)
+check("7 칩 클릭 = 누른 칩 하나만 표시", js(A, ON) == "100", repr(js(A, ON)))
+js(A, f"{CLICK}(0, false)"); wait(0.3)
+check("7 같은 칩 다시 클릭 = 그대로", js(A, ON) == "100", repr(js(A, ON)))
+js(A, f"{CLICK}(2, true)"); js(A, f"{CLICK}(1, true)"); wait(0.3)
+check("7 Ctrl+클릭 = 누적", js(A, ON) == "111", repr(js(A, ON)))
+js(A, f"{CLICK}(1, true)"); wait(0.3)
+check("7 Ctrl+클릭 = 빼기", js(A, ON) == "101", repr(js(A, ON)))
+js(A, "document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))"); wait(0.3)
+check("7 Esc = 모두 풂", js(A, ON) == "000", repr(js(A, ON)))
+# 달력 창: 편집기에서 고른 칩 강조 → 풀면 옅게 남지 않음
+C = QWebEngineView(); C.setPage(TPage("C")); C.resize(900, 700)
+C.load(QUrl(f"dogani://ui/index.html?mode=cal&server=127.0.0.1:{PORT}&prefix=/api/s/{host.space_id}")); C.show()
+wait(3)
+FADE = "(() => { const g = document.getElementById('cal-grid'); return JSON.stringify([g.classList.contains('sp-hover'), g.querySelectorAll('.ev.sp-on').length]); })()"
+js(C, "App.focusLabel('@홍길동 #없음')"); wait(0.3)
+on = js(C, FADE)
+js(C, "App.focusLabel('')"); wait(0.3)
+off = js(C, FADE)
+check("7 달력: 고른 칩 일정 강조 → 풀면 옅게 안 남음", on == "[true,1]" and off == "[false,0]", repr((on, off)))
+
+# 8. 키보드로 칩 고치기: 칩 바로 앞 = 테두리, 한 번 더 → = 글자로 풀려 안으로
+A.activateWindow(); A.setFocus()
+js(A, "(() => { const e = window.__dogani.note.editor; e.focus(e.getDoc().indexOf('#A업체')); })()"); wait(0.3)
+CUR = "Array.from(document.querySelectorAll('#note-body .cm-chip')).map((c) => c.classList.contains('chip-cur') ? 1 : 0).join('')"
+check("8 칩 바로 앞 = 테두리", js(A, CUR) == "010", repr(js(A, CUR)))
+js(A, f"({KEY})('ArrowRight')"); wait(0.3)
+pos = js(A, "window.__dogani.note.editor.view.state.selection.main.head - window.__dogani.note.editor.getDoc().indexOf('#A업체')")
+check("8 한 번 더 → = 칩 안으로 (글자로 풀림)", pos == 1 and js(A, CHIPS) == "@홍길동,@홍길동", repr((pos, js(A, CHIPS))))
+
+# 9. 한글 조합 중 목록: 조합 중인 글자("ㅎ"·"홍ㄱ")도 맞는 이름을 보임 (입력기 이벤트로 흉내)
+js(A, "(() => { const e = window.__dogani.note.editor; e.focus(e.getDoc().indexOf(' \\n') + 1); })()"); wait(0.3)
+IMEL = "Array.from(document.querySelectorAll('.cm-tooltip-autocomplete li')).map((l) => l.textContent).join(',')"
+def ime(preedit, commit=""):
+    ev = QInputMethodEvent(preedit, [])
+    if commit:
+        ev.setCommitString(commit)
+    qapp.sendEvent(A.focusProxy() or A, ev)
+    wait(0.4)
+    return js(A, IMEL)
+ime("", "@")
+got = [ime("ㅎ"), ime("호"), ime("ㄱ", "홍")]
+check("9 조합 중에도 목록 유지 (ㅎ·호·홍ㄱ)", all((g or "").startswith("홍길동") for g in got), repr(got))
+ime("", "ㄱ"); js(A, f"({KEY})('Escape')")
 
 stop_server()
 ok = sum(1 for _, o in results if o)

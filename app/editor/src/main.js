@@ -10,9 +10,10 @@
  *
  * window.DoganiEditor.create(parent, opts) 로 생성 (app.js 에서 사용). 빌드: app/editor/build.bat
  */
-import { EditorState, EditorSelection, StateField, StateEffect, Compartment, Transaction, Prec } from "@codemirror/state";
+import { EditorState, EditorSelection, StateField, StateEffect, Compartment, Transaction, Prec, Facet } from "@codemirror/state";
 import { EditorView, Decoration, ViewPlugin, WidgetType, keymap, drawSelection } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentMore, indentLess, insertTab } from "@codemirror/commands";
+import { autocompletion, startCompletion, acceptCompletion } from "@codemirror/autocomplete";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { syntaxTree, ensureSyntaxTree, indentUnit } from "@codemirror/language";
 
@@ -159,11 +160,133 @@ const OBS_INLINE = [
     const textFrom = m[3] ? open + m[2].length + 1 : open;
     d.push(hide.range(f, textFrom), mark(cls, { title: m[2] }).range(textFrom, t - 2), hide.range(t - 2, t));
   } },
-  // #태그 (숫자만은 태그 아님)
-  { re: /(^|\s)(#(?:[\p{L}\p{N}_\-/])*[\p{L}_\-/](?:[\p{L}\p{N}_\-/])*)/gu, run: (d, m, f, t) => {
-    d.push(mark("cm-tag").range(f + m[1].length, t));
-  } },
 ];
+
+// ------------------------------------------------------------ #태그·@이름 칩
+// 앱이 opts.labels = { re, chipOf(토큰), options(기호, 찾는 글자), onClick(토큰) } 로 줌 (app.js noteLabels).
+// 아는 태그·이름만 칩(한 덩어리): 화살표로 칩 바로 앞·뒤에 오면 칩에 테두리, 한 번 더 누르면 글자로 풀려 안으로 들어감(키보드로 고치기),
+// 앞에서 Del = 통째로 지움, 뒤에서 Backspace = 글자로 풀고 목록을 다시 띄움, 클릭 = 고르기(달력 강조, 커서는 안 들어감). 모르는 #태그는 글자 색만, 모르는 @글자는 그냥 글자.
+// 치는 중(마지막 입력이 그 끝에서 일어남)에는 글자 그대로 → 한글 조합이 끊기지 않고, 커서가 떠나면 칩이 됨
+const labelsFacet = Facet.define({ combine: (v) => v[0] || null });
+const TAG_ONLY_RE = /(^|\s)(#[\p{L}\p{N}_\-/]*[\p{L}_\-/][\p{L}\p{N}_\-/]*)/gu;   // 칩 정보가 없는 편집기(일정 파일): #태그 색만
+const setLabels = StateEffect.define();   // 칩 정보가 바뀜 (일정을 다시 받음) → 다시 그리기만
+const setTyping = StateEffect.define();
+/** 마지막으로 글자를 넣거나 지운 커서 자리 (-1 = 그 뒤 커서만 옮김) */
+const typingField = StateField.define({
+  create: () => -1,
+  update(v, tr) {
+    for (const e of tr.effects) if (e.is(setTyping)) return e.value;
+    if (tr.docChanged) return tr.isUserEvent("input") || tr.isUserEvent("delete") ? tr.state.selection.main.head : -1;
+    return tr.selection ? -1 : v;
+  },
+});
+const setPin = StateEffect.define();
+/** 고른 칩 자리들 (달력이 그 일정을 강조 중). 같은 이름 칩이 여럿이어도 누른 것만 표시, 글자가 바뀌면 따라감 */
+const pinField = StateField.define({
+  create: () => [],
+  update(v, tr) {
+    for (const e of tr.effects) if (e.is(setPin)) return e.value;
+    return !v.length || !tr.docChanged ? v : v.map((p) => tr.changes.mapPos(p, 1));
+  },
+});
+/** 고른 칩들의 토큰 ("#태그 @이름", 공백 구분. 지워진 칩은 뺌) */
+function pinTokens(view) {
+  const p = view.plugin(livePreview), pins = view.state.field(pinField);
+  return (p ? p.chips : []).filter(([f]) => pins.includes(f)).map(([f, t]) => view.state.sliceDoc(f, t)).join(" ");
+}
+class Chip extends WidgetType {
+  /** c = chipOf 결과 { text, cls, color, icon(svg 글자) }, on = 고른 칩, cur = 커서가 바로 앞·뒤 (한 번 더 화살표 = 안으로) */
+  constructor(c, token, on, cur) { super(); this.c = c; this.token = token; this.on = on; this.cur = cur; }
+  eq(o) { return o.token === this.token && o.on === this.on && o.cur === this.cur && o.c.text === this.c.text && o.c.cls === this.c.cls && o.c.color === this.c.color; }
+  toDOM() {
+    const s = document.createElement("span");
+    s.className = "cm-chip " + (this.c.cls || "") + (this.on ? " chip-on" : "") + (this.cur ? " chip-cur" : "");
+    s.dataset.label = this.token;
+    if (this.c.color) s.style.setProperty("--tc", this.c.color);
+    if (this.c.icon) s.insertAdjacentHTML("afterbegin", this.c.icon);
+    s.append(this.c.text);
+    return s;
+  }
+  ignoreEvent() { return false; }   // mousedown 을 편집기 처리기(domEventHandlers)로
+}
+/** 칩으로 그리지 않고 글자로 둘 때: 커서가 안에 있음, 선택이 걸침, 방금 그 끝에서 침 */
+function chipEditing(state, f, t) {
+  if (!state.field(focusField, false)) return false;
+  const typing = state.field(typingField, false);
+  return state.selection.ranges.some((r) => (r.empty
+    ? (r.head > f && r.head < t) || (r.head === t && typing === t)
+    : r.from < t && r.to > f && !(r.from <= f && r.to >= t)));
+}
+/** 줄 하나의 #태그·@이름 → 칩·글자 색 (skip = 코드·링크 등 건너뛸 범위) */
+function buildLabels(state, l, skip, decos, atomic, chips) {
+  const lab = state.facet(labelsFacet);
+  const re = lab ? lab.re : TAG_ONLY_RE, pins = state.field(pinField, false) || [];
+  const sel = state.selection.main, near = state.field(focusField, false) && sel.empty ? sel.head : -1;
+  re.lastIndex = 0;
+  let m;
+  while ((m = re.exec(l.text))) {
+    const f = l.from + m.index + m[1].length, t = f + m[2].length;
+    if (inRanges(skip, f, t, false)) continue;
+    const c = lab && lab.chipOf(m[2]);
+    if (c && !chipEditing(state, f, t)) {
+      decos.push(Decoration.replace({ widget: new Chip(c, m[2], pins.includes(f), near === f || near === t) }).range(f, t));
+      atomic.push([f, t]);
+      chips.push([f, t]);
+    } else if (m[2][0] === "#") {
+      decos.push(mark("cm-tag").range(f, t));
+    } else if (c) {
+      decos.push(mark("cm-mention").range(f, t));
+    }
+  }
+}
+/** 칩 바로 앞·뒤에서 칩 쪽 화살표 = 칩을 글자로 풀고 커서를 안으로 (키보드로 고치기. 마우스로는 안 들어감) */
+function chipEnter(dir) {
+  return (view) => {
+    const sel = view.state.selection.main, p = view.plugin(livePreview);
+    const c = sel.empty && p && p.chips.find(([f, t]) => (dir > 0 ? f : t) === sel.head);
+    if (!c) return false;
+    view.dispatch({ selection: { anchor: sel.head + dir }, scrollIntoView: true, userEvent: "select" });
+    return true;
+  };
+}
+/** 칩 바로 뒤 Backspace = 지우지 않고 글자로 풀어 목록을 띄움 (다른 이름 고르기·이어서 지우기) */
+function chipBackspace(view) {
+  const sel = view.state.selection.main, p = view.plugin(livePreview);
+  if (!sel.empty || !p || !p.chips.some(([, t]) => t === sel.head)) return false;
+  view.dispatch({ effects: setTyping.of(sel.head) });
+  startCompletion(view);
+  return true;
+}
+/** 자동완성: `#`·`@` 뒤 글자 (앞이 줄 처음·공백일 때만). 고르면 토큰 + 띄어쓰기 */
+function labelSource(ctx) {
+  const lab = ctx.state.facet(labelsFacet);
+  const m = lab && ctx.matchBefore(/[#@][\p{L}\p{N}_\-/#]*$/u);
+  if (!m) return null;
+  const line = ctx.state.doc.lineAt(m.from);
+  if (m.from > line.from && !/\s/.test(ctx.state.sliceDoc(m.from - 1, m.from))) return null;
+  const list = lab.options(m.text[0], m.text.slice(1));
+  if (!list.length) return null;
+  return {
+    from: m.from,
+    filter: false,   // 순서·거르기는 앱이 (실제 멤버 → 최근 쓴 것, nameKey 앞부분 → 가운데)
+    options: list.map((o) => ({
+      label: o.token, displayLabel: o.text, detail: o.detail || undefined,
+      apply: (view, _c, from, to) => {
+        const sp = view.state.sliceDoc(to, to + 1) === " ";
+        const ins = o.token + (sp ? "" : " ");
+        view.dispatch({ changes: { from, to, insert: ins }, selection: { anchor: from + ins.length + (sp ? 1 : 0) }, userEvent: "input.complete" });
+      },
+    })),
+  };
+}
+/** 칩을 끌어 놓을 자리: 낱말 가운데면 그 낱말 뒤, 할일 줄 날짜(🛫📅✅)·블록 id 뒤면 그 앞 */
+function labelDropPos(doc, pos) {
+  const l = doc.lineAt(pos);
+  const tail = l.text.search(/\s*(?:\u{1F6EB}|\u{1F4C5}|✅|\^[\w-]+\s*$)/u);
+  if (tail >= 0 && pos > l.from + tail) return l.from + tail;
+  while (pos < l.to && pos > l.from && !/\s/.test(doc.sliceString(pos - 1, pos)) && !/\s/.test(doc.sliceString(pos, pos + 1))) pos++;
+  return pos;
+}
 
 const HEADINGS = { ATXHeading1: 1, ATXHeading2: 2, ATXHeading3: 3, ATXHeading4: 4, ATXHeading5: 5, ATXHeading6: 6 };
 const INLINE_CLS = { Emphasis: "cm-em", StrongEmphasis: "cm-strong", Strikethrough: "cm-strike", InlineCode: "cm-inline-code" };
@@ -177,6 +300,7 @@ function build(view) {
   const lineTouched = (pos) => { const l = doc.lineAt(pos); return touched(l.from, l.to); };
   const decos = [];
   const atomic = [];
+  const chips = [];         // 칩으로 그린 #태그·@이름 범위 (Backspace 로 풀기)
   const skip = [];          // 정규식 인라인을 적용하지 않을 범위 (코드, 표, URL ...)
   const fm = frontmatterEnd(doc);
 
@@ -385,10 +509,11 @@ function build(view) {
           if (rule.re === OBS_INLINE[0].re) skip.push([f, t]);
         }
       }
+      buildLabels(state, l, skip, decos, atomic, chips);
     }
   }
 
-  return { decorations: Decoration.set(decos, true), atomic: Decoration.set(atomic.map(([f, t]) => hide.range(f, t)), true) };
+  return { decorations: Decoration.set(decos, true), atomic: Decoration.set(atomic.map(([f, t]) => hide.range(f, t)), true), chips };
 }
 
 /** from~to 의 글자 있는 줄이 모두 작은 설명 줄인지 */
@@ -427,7 +552,7 @@ const livePreview = ViewPlugin.fromClass(class {
   constructor(view) { Object.assign(this, build(view)); }
   update(u) {
     if (u.docChanged || u.viewportChanged || u.selectionSet || u.focusChanged ||
-        u.transactions.some((tr) => tr.effects.some((e) => e.is(setFocus))) ||
+        u.transactions.some((tr) => tr.effects.some((e) => e.is(setFocus) || e.is(setLabels) || e.is(setTyping) || e.is(setPin))) ||
         syntaxTree(u.startState) !== syntaxTree(u.state)) {
       Object.assign(this, build(u.view));
     }
@@ -1022,12 +1147,20 @@ function create(parent, opts) {
     markdown({ base: markdownLanguage }),
     ind.of(indentUnit.of(detectIndent(text))),
     EditorState.tabSize.of(4),
+    labelsFacet.of(opts.labels || null),
+    typingField, pinField,
+    // #·@ 자동완성: 목록이 떠 있으면 Tab·Enter = 고르기 (아래 Enter·Tab 보다 먼저), 칩 뒤 Backspace = 글자로 풀기
+    opts.labels ? [
+      Prec.highest(keymap.of([{ key: "Tab", run: acceptCompletion }, { key: "Backspace", run: chipBackspace },
+        { key: "ArrowRight", run: chipEnter(1) }, { key: "ArrowLeft", run: chipEnter(-1) }])),
+      autocompletion({ override: [labelSource], icons: false, maxRenderedOptions: 30 }),
+    ] : [],
     Prec.highest(keymap.of([{ key: "Enter", run: enterLater }])),   // 마크다운 기본 Enter(Prec.high) 보다 먼저
     wrapInput,
     keymap.of([
       ...FORMAT_KEYS,
       { key: "Mod-s", run: () => { call("onSave"); return true; } },
-      { key: "Escape", run: (v) => { v.contentDOM.blur(); return true; } },
+      { key: "Escape", run: (v) => { unpin(); v.contentDOM.blur(); return true; } },
       { key: "Tab", run: tab, shift: indentLess },
       ...historyKeymap,
       ...defaultKeymap,
@@ -1042,6 +1175,21 @@ function create(parent, opts) {
     }),
     EditorView.domEventHandlers({
       mousedown(e, view) {
+        // 칩 고르기 (DESIGN.md 「누르기 규칙」): 클릭 = 그것만, Ctrl+클릭 = 더하기·빼기, 다른 곳 클릭·Esc = 모두 풂.
+        // 커서는 안 옮기고 고른 칩들을 앱에 알림 (달력 강조)
+        const chip = e.target.closest(".cm-chip"), pins = view.state.field(pinField);
+        if (chip && e.button === 0) {
+          const at = view.posAtDOM(chip);
+          const next = !e.ctrlKey ? [at] : pins.includes(at) ? pins.filter((p) => p !== at) : [...pins, at];
+          view.dispatch({ effects: setPin.of(next) });
+          if (opts.labels) opts.labels.onClick(pinTokens(view) || null);
+        } else if (pins.length) {
+          unpin();
+        }
+        if (chip) {
+          e.preventDefault();
+          return true;
+        }
         const box = e.target.closest(".cm-task-wrap");
         if (box) {
           e.preventDefault();
@@ -1061,10 +1209,21 @@ function create(parent, opts) {
   ];
 
   let readOnly = !!opts.readOnly;
+  /** 누른 칩 풀기 (달력 강조도) */
+  const unpin = () => {
+    if (!view.state.field(pinField).length) return;
+    view.dispatch({ effects: setPin.of([]) });
+    if (opts.labels) opts.labels.onClick(null);
+  };
   const view = new EditorView({ parent, state: EditorState.create({ doc: opts.doc || "", extensions: extensions(opts.doc || "", readOnly) }) });
   // 글자 크기(Ctrl+휠, --fz)만 바뀌면 편집기 크기는 그대로라 CodeMirror 가 줄 높이를 다시 안 잼 → 옛 높이로 강조·클릭 위치가 어긋남
   const remeasure = () => { if (!view.dom.isConnected) return; view.viewState.mustMeasureContent = "refresh"; view.requestMeasure(); };  // 글꼴 로드 때 CodeMirror 가 쓰는 방식 그대로
   window.addEventListener("dogani-fz", remeasure);
+  // 달력 칩을 끌어 올 때 놓일 자리 (setState 로 문서를 바꿔도 scrollDOM 은 그대로라 한 번만 만듦)
+  const dropCaret = document.createElement("div");
+  dropCaret.className = "cm-chip-caret";
+  dropCaret.hidden = true;
+  view.scrollDOM.appendChild(dropCaret);
 
   return {
     view,
@@ -1072,6 +1231,7 @@ function create(parent, opts) {
     /** 문서 통째로 교체 (날짜 이동·외부 변경). 실행 취소 기록도 새로 */
     setDoc(text, keepScroll) {
       const top = view.scrollDOM.scrollTop;
+      unpin();   // 다른 노트 = 고른 칩이 없어짐 → 달력 강조도 풂
       view.setState(EditorState.create({ doc: text, extensions: extensions(text, readOnly) }));
       view.scrollDOM.scrollTop = keepScroll ? top : 0;
     },
@@ -1115,6 +1275,33 @@ function create(parent, opts) {
     hasFocus: () => view.hasFocus,
     /** 한글 등 조합 중 (이때 문서를 바꾸면 조합 글자가 깨짐) */
     composing: () => view.composing,
+    /** 칩 정보(opts.labels 의 결과)가 바뀜 → 다시 그림 */
+    refreshLabels() { view.dispatch({ effects: setLabels.of(null) }); },
+    unpin,
+    /** 달력 칩을 끌어 오는 중: 창 안 좌표 x,y 에 놓일 자리를 세로 막대로 표시. x == null 이면 지움 */
+    labelDragOver(x, y) {
+      const pos = readOnly || x == null ? null : view.posAtCoords({ x, y }, false);
+      const c = pos == null ? null : view.coordsAtPos(labelDropPos(view.state.doc, pos));
+      dropCaret.hidden = !c;
+      if (!c) return;
+      const r = view.scrollDOM.getBoundingClientRect();
+      dropCaret.style.left = c.left - r.left + view.scrollDOM.scrollLeft + "px";
+      dropCaret.style.top = c.top - r.top + view.scrollDOM.scrollTop + "px";
+      dropCaret.style.height = c.bottom - c.top + "px";
+    },
+    /** 달력 칩을 놓음: 그 자리에 text("#태그 @이름") 를 앞뒤 띄어 넣음. 넣었으면 true */
+    labelDrop(x, y, text) {
+      dropCaret.hidden = true;
+      if (readOnly || !text) return false;
+      const raw = view.posAtCoords({ x, y }, false);
+      if (raw == null) return false;
+      const doc = view.state.doc, pos = labelDropPos(doc, raw), l = doc.lineAt(pos);
+      const before = pos > l.from && !/\s/.test(doc.sliceString(pos - 1, pos)) ? " " : "";
+      const after = pos < l.to && !/\s/.test(doc.sliceString(pos, pos + 1)) ? " " : "";
+      const ins = before + text + after;
+      view.dispatch({ changes: { from: pos, insert: ins }, selection: { anchor: pos + ins.length }, userEvent: "input.drop" });
+      return true;
+    },
   };
 }
 

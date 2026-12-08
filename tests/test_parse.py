@@ -50,6 +50,11 @@ class SharedTest(unittest.TestCase):
                 if "dates" in c:
                     self.assertEqual(dict(server.TASK_DATE_RE.findall(t)), c["dates"])
 
+    def test_labels(self):
+        """노트 #태그·@이름: 편집기 칩(JS LABEL_RE)과 서버 자동완성 후보가 같은 글자를 고름"""
+        for c in SHARED["labels"]:
+            self.assertEqual([m[1] for m in server.LABEL_RE.finditer(c["line"])], c["labels"], c["line"])
+
 
 class ParseLineTest(unittest.TestCase):
     def test_dates(self):
@@ -171,6 +176,25 @@ class NoteTest(unittest.TestCase):
         """공백이 아닌 상태 문자는 모두 완료, [>] 나중 할일은 안 셈 (정답은 JS countTasks 와 공용)"""
         for c in SHARED["counts"]:
             self.assertEqual(server.count_tasks(c["text"]), tuple(c["count"]), c["text"])
+
+    def test_note_labels(self):
+        """코드 블록·인라인 코드 안은 빼고, 처음 나온 순서로 한 번씩"""
+        text = ("통화 @홍길동 #A업체\n"
+                "```\n@코드안 #코드\n```\n"
+                "`@인라인` 다시 @홍길동 @박\r\n")
+        self.assertEqual(server.note_labels(text), ["@홍길동", "#A업체", "@박"])
+        self.assertEqual(server.note_labels(""), [])
+
+    def test_label_stats(self):
+        """노트마다 한 번 셈, 최근 쓴 것부터 (자동완성 순서)"""
+        store = server.NoteStore()
+        store.labels = {dt.date(2026, 12, 1): ["@홍길동", "#A업체"], dt.date(2026, 12, 3): ["@박"],
+                        dt.date(2026, 12, 2): ["@홍길동"]}
+        self.assertEqual(store.label_stats(), [
+            {"t": "@박", "n": 1, "last": "2026-12-03"},
+            {"t": "@홍길동", "n": 2, "last": "2026-12-02"},
+            {"t": "#A업체", "n": 1, "last": "2026-12-01"},
+        ])
 
     def test_dated_tasks(self):
         text = ("- [ ] **보고** [[링크]] 🛫 2026-11-25 📅 2026-11-20\n"   # 거꾸로 = 바꿈

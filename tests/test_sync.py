@@ -98,6 +98,13 @@ class SyncTest(unittest.TestCase):
         self.assertEqual([t["title"] for t in self.owner.call("/schedule")[1]["tasks"]], ["보고서"])
         self.assertEqual(self.guest.call("/schedule")[1]["tasks"], [])
 
+    def test_note_labels(self):
+        """노트에 쓴 #태그·@이름은 팀원 /schedule 에도 옴 (노트 본문을 팀원도 읽음, 편집기 자동완성 후보)"""
+        st, _ = self.owner.call("/note", {"date": "2026-11-20", "content": "통화 @동료 #A업체\n", "base_mtime": None})
+        self.assertEqual(st, 200)
+        for who in (self.owner, self.guest):
+            self.assertEqual([l["t"] for l in who.call("/schedule")[1]["labels"]], ["@동료", "#A업체"])
+
     def test_no_token_rejected(self):
         st, _ = Client(self.base, self.host.space_id, token="").call("/sched-doc")
         self.assertEqual(st, 401)

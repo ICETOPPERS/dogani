@@ -30,7 +30,7 @@ const sched = new Function(
   line(app, "const TASK_BOX_RE = ") + "\n" + line(app, "const TASK_DATE_RE = ") + "\n" +
   "return { schedLine, evToObj, LIST_RE, WHO_RE, TASK_BOX_RE, TASK_DATE_RE };")();
 const offKind = new Function(names + cut(cal, "function offKind(", "/**", "offKind") + "\nreturn offKind;")();
-const nameFns = new Function(names + "\nreturn { cleanName, nameKey, uniqNames };")();
+const nameFns = new Function(names + "\nreturn { cleanName, nameKey, uniqNames, LABEL_RE, jamo };")();
 // 태그 이름 일괄 변경: 원본 정규식 줄을 그대로 실행
 const tagRe = new Function("old",
   line(app, "const reEsc = ") + "\n" + line(app, "const re = new RegExp(`(^|") + "\nreturn re;");
@@ -51,6 +51,18 @@ test("@이름 비교 규칙 (Python name_key 와 같음)", () => {
     assert.equal(nameFns.cleanName(c.in), c.clean, c.in);
   }
   assert.deepEqual(nameFns.uniqNames(["Kim", "kim", " 전 산", "전산", "", null, "박"]), ["Kim", "전산", "박"]);
+});
+
+test("노트 #태그·@이름 (Python LABEL_RE 와 같음)", () => {
+  for (const c of shared.labels) assert.deepEqual([...c.line.matchAll(nameFns.LABEL_RE)].map((m) => m[2]), c.labels, c.line);
+});
+
+test("자동완성 한글 자모: 조합 중 글자도 이름 앞부분으로 맞음", () => {
+  const { jamo } = nameFns, name = jamo("홍길동");
+  for (const q of ["ㅎ", "호", "홍", "홍ㄱ", "홍기", "홍길ㄷ", "홍길도"]) assert.ok(name.startsWith(jamo(q)), q);
+  assert.ok(!name.startsWith(jamo("하")));
+  for (const q of ["달", "닭", "닭고"]) assert.ok(jamo("닭과").startsWith(jamo(q)), q);   // 겹받침·겹모음도 나눔 (조합 중 "달"→"닭", "닭고"→"닭과")
+  assert.equal(jamo("Kim_2"), "Kim_2");
 });
 
 test("근태: 띄어 쓴 이름·대소문자 달라도 내 쉬는 날", () => {

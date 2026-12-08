@@ -831,6 +831,36 @@ class Bridge(QObject):
         if cal:
             cal.call("setCalDrag", data or "")
 
+    @Slot(str)
+    def focusLabel(self, token):
+        """할일 창 편집기에서 고른 #태그·@이름 칩들(공백 구분) → 달력 창이 그 일정을 강조 ("" = 풀기)"""
+        cal = self.win.app.panels.get("cal")
+        if cal:
+            cal.call("focusLabel", token)
+
+    def _note_point(self):
+        """마우스가 할일 창 위면 (창, 그 창 안 좌표 x, y), 아니면 (창 또는 None, None, None)"""
+        note = self.win.app.panels.get("note")
+        if not note or not note.isVisible():
+            return note, None, None
+        p = note.view.mapFromGlobal(QCursor.pos())
+        return (note, p.x(), p.y()) if note.view.rect().contains(p) else (note, None, None)
+
+    @Slot(bool)
+    def chipOver(self, out):
+        """달력 칩을 끄는 중 창 밖으로 나감(out) → 할일 창 편집기에 놓일 자리 표시. 마우스 위치는 JS 가 아니라 여기서 읽음
+        (창 밖 좌표를 화면 배율·모니터마다 맞출 필요 없게)"""
+        note, x, y = self._note_point() if out else (self.win.app.panels.get("note"), None, None)
+        if note:
+            note.call("chipOver", x, y)
+
+    @Slot(str)
+    def chipDrop(self, text):
+        """달력 칩을 창 밖에 놓음 → 할일 창 위면 그 자리에 "#태그 @이름" 넣기"""
+        note, x, y = self._note_point()
+        if note:
+            note.call("chipDrop", x, y, text)
+
     @Slot(bool)
     def watchDragWheel(self, on):
         """할일 손잡이 끌기 시작/끝 → 끄는 동안 휠로 스크롤 (DragWheel)"""

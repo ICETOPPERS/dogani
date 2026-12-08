@@ -141,6 +141,25 @@ def dated_tasks(text):
     return out
 
 
+# 노트의 #태그·@이름 (편집기 칩·자동완성 후보). calendar.js LABEL_RE 와 같은 규칙, 정답 fixtures/shared.json labels
+#  #: 숫자만은 태그 아님 (#1 같은 번호). @: 글자로 시작 (@3시 같은 글은 이름 아님), 끝의 #16진수 = 같은 이름 팀원 구분
+LABEL_RE = re.compile(r"(?<!\S)(#[\w\-/]*(?:[^\W\d]|[\-/])[\w\-/]*|@[^\W\d][\w\-]*(?:#[0-9a-f]{4,8}(?!\w))?)")
+CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
+
+
+def note_labels(text):
+    """노트의 #태그·@이름 (코드 블록·인라인 코드 안은 뺌). 처음 나온 순서, 중복 없이"""
+    out, in_fence = {}, False
+    for line in text.split("\n"):
+        if FENCE_RE.match(line):
+            in_fence = not in_fence
+            continue
+        if not in_fence:
+            for m in LABEL_RE.finditer(CODE_SPAN_RE.sub(" ", line)):
+                out.setdefault(m[1], None)
+    return list(out)
+
+
 class NoteStore:
     """todo 폴더를 주기적으로 스캔해서 날짜→파일 매핑과 완료 통계를 유지."""
 
@@ -151,6 +170,7 @@ class NoteStore:
         self.files = {}    # date -> (path, mtime_ns, size)
         self.summary = {}  # date -> (done, total)
         self.tasks = {}    # date -> 날짜 붙은 할일 (dated_tasks)
+        self.labels = {}   # date -> 노트의 #태그·@이름 (note_labels)
         self.blank = set()       # 내용이 빈 노트 날짜 (어제 노트 복사 대상에서 뺌)
         self.sched_files = {}    # path -> (mtime_ns, size)
         self.events = []         # 일정 파일에서 읽은 일정
@@ -164,6 +184,7 @@ class NoteStore:
             self.files = {}
             self.summary = {}
             self.tasks = {}
+            self.labels = {}
             self.blank = set()
             self.sched_files = {}
             self.events = []
@@ -231,15 +252,18 @@ class NoteStore:
                         text = read_text(info[0])
                         self.summary[d] = count_tasks(text)
                         self.tasks[d] = dated_tasks(text)
+                        self.labels[d] = note_labels(text)
                         self.blank.discard(d) if text.strip() else self.blank.add(d)
                     except OSError:
                         self.summary[d] = (0, 0)
                         self.tasks.pop(d, None)
+                        self.labels.pop(d, None)
             for d in list(self.files):
                 if d not in found:
                     changed.append(d)
                     self.summary.pop(d, None)
                     self.tasks.pop(d, None)
+                    self.labels.pop(d, None)
                     self.blank.discard(d)
             self.files = found
             self.pending.update(changed)
@@ -268,6 +292,17 @@ class NoteStore:
         """모든 노트의 날짜 붙은 할일 (note = 노트 날짜)"""
         with self.lock:
             return [{**t, "note": d.isoformat()} for d in sorted(self.tasks) for t in self.tasks[d]]
+
+    def label_stats(self):
+        """노트에 쓴 #태그·@이름 → [{t, n: 적힌 노트 수, last: 마지막 노트 날짜}] (최근 쓴 것부터, 자동완성 순서)"""
+        stats = {}
+        with self.lock:
+            for d, labels in self.labels.items():
+                for t in labels:
+                    s = stats.setdefault(t, {"t": t, "n": 0, "last": ""})
+                    s["n"] += 1
+                    s["last"] = max(s["last"], d.isoformat())
+        return sorted(stats.values(), key=lambda s: (s["last"], s["n"]), reverse=True)
 
     def prev_note(self, d):
         """d 이전에 있는 가장 최근 노트(빈 노트 제외) 날짜 (어제 노트 복사용)"""
@@ -564,6 +599,8 @@ class Handler(BaseHTTPRequestHandler):
                                     # 날짜 붙은 할일은 주인 달력에만 (주인 개인 할 일이라 팀원 달력을 채우지 않게. 가림 장치는 아님: 노트 본문은 팀원도 읽음)
                                     "tasks": team.store.dated_tasks() if ctx.owner else [],
                                     "members": team.mention_names(mid),   # @멤버 칩 후보 (팀원·그룹·all, 이 팀원이 보는 이름)
+                                    # 노트에 쓴 #태그·@이름 (편집기 자동완성 후보. 노트 본문은 팀원도 읽으므로 모두에게)
+                                    "labels": team.store.label_stats(),
                                     "groups": team.group_cards(mid)})  # 사이드바 멤버 그룹 칩 (구성원·권한 미리보기)
         # 팀원이 생긴 뒤부터 새로 쓰거나 고친 줄에 작성자 꼬리표 (혼자 쓰는 동안은 노트가 예전과 같음)
         stamp = None if team.solo else (lambda old, new: schedule.stamp(old, new, mid, team.member_ids(mid)))

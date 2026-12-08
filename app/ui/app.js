@@ -34,6 +34,7 @@
     myName: "",        // 설정의 내 이름 (멤버 칩의 "나")
     membersBySpace: {}, // 스페이스 키 → 팀원 이름 (/schedule 의 members, 멤버 칩 후보)
     groupsBySpace: {},  // 스페이스 키 → 멤버 그룹 [{name, members: [{name, perm}]}] (사이드바 그룹 칩)
+    labelsBySpace: {},  // 스페이스 키 → 노트에 쓴 #태그·@이름 [{t, n, last}] (/schedule 의 labels, 편집기 자동완성)
     calHidden: new Set(), // 달력·할일 일정에서 숨긴 스페이스 키 (설정 cal_hidden, 창끼리 같이 씀)
     evBySpace: {},     // 스페이스 키 → /schedule 일정 목록
     tasksBySpace: {},  // 스페이스 키 → /schedule 의 날짜 붙은 할일 (내 스페이스만 옴. 참여 스페이스는 [])
@@ -182,6 +183,8 @@
       state.decoBySpace[sp.key] = res.decos || [];
       if (res.members) state.membersBySpace[sp.key] = res.members;
       state.groupsBySpace[sp.key] = res.groups || [];
+      state.labelsBySpace[sp.key] = res.labels || [];
+      if (state.space && sp.key === state.space.key) labelsChanged();
       const ro = res.writable === false;
       if (ro !== state.roSpaces.has(sp.key)) {
         if (ro) state.roSpaces.add(sp.key); else state.roSpaces.delete(sp.key);
@@ -358,6 +361,78 @@
       `<label class="no-tag"><input type="checkbox" data-tag=""${state.calHidden.has(NO_TAG) ? "" : " checked"}>태그 없는 일정</label>`;
   }
 
+  // ------------------------------------------------------------ 노트의 #태그·@이름 칩 (편집기 opts.labels)
+  // 이 노트의 스페이스 기준: 실제 멤버(나·팀원) = 배경 칩, 그룹 = 그룹 칩, 일정에만 적힌 이름 = 점선 칩, 일정 태그 = 태그 색 칩.
+  // 모르는 이름·태그는 칩이 아님 (@3시 같은 글은 글자 그대로). 자동완성 후보엔 노트에 썼던 것도 넣음 (최근 쓴 것부터)
+  let labelCache = null;   // { mem: Map(nameKey → {name, kind: real|group|seen}), tags: Set }. 일정을 다시 받으면 비움
+  const labelKey = (tok) => (tok[0] === "#" ? tok : "@" + nameKey(tok));
+  function labelIndex() {
+    if (labelCache) return labelCache;
+    const key = state.space && state.space.key, mem = new Map(), tags = new Set();
+    const put = (n, kind) => { const k = nameKey(n); if (k && !mem.has(k)) mem.set(k, { name: cleanName(n), kind }); };
+    for (const g of state.groupsBySpace[key] || []) put(g.name, "group");
+    put("all", "group");
+    put(state.myName, "real");
+    for (const n of state.membersBySpace[key] || []) put(n, "real");
+    for (const ev of state.evBySpace[key] || []) {
+      if (ev.task) continue;
+      for (const n of ev.members || []) put(n, "seen");
+      for (const t of ev.tags || []) tags.add(t);
+    }
+    return (labelCache = { mem, tags });
+  }
+  function labelsChanged() {
+    labelCache = null;
+    if (note.editor) note.editor.refreshLabels();
+  }
+  const noteLabels = {
+    re: CAL.LABEL_RE,
+    chipOf(tok) {
+      const ix = labelIndex();
+      if (tok[0] === "#") {
+        const t = tok.slice(1);
+        return ix.tags.has(t) ? { text: t, cls: "tag-chip", color: tagColor(t) } : null;
+      }
+      const m = ix.mem.get(nameKey(tok));
+      if (!m) return null;
+      const group = m.kind === "group";
+      return { text: cleanName(tok), cls: group ? "mem-group" : m.kind === "real" ? "mem-real" : "mem-seen", icon: group ? GROUP_ICON : PERSON_ICON };
+    },
+    /**
+     * sym = "#"|"@", q = 그 뒤에 친 글자 → [{token, text, detail}].
+     * 거르기: 낱자모로 펼쳐 앞부분이 맞는 것 → 가운데가 맞는 것 (한글 조합 중 "호"·"홍ㄱ" 도 "홍길동" 에 맞음).
+     * 순서: 최근에 쓴 것(노트·일정 날짜) → 실제 멤버 → 일정에만 적힌 이름 → 그룹, 같으면 가나다
+     */
+    options(sym, q) {
+      const ix = labelIndex(), key = state.space && state.space.key, today = state.today, all = new Map();
+      const add = (token, kind, last) => {
+        if (token.length < 2 || token[0] !== sym) return;
+        const k = labelKey(token), o = all.get(k);
+        if (o) { if (last > o.last) o.last = last; if (kind && !o.kind) o.kind = kind; return; }
+        all.set(k, { token, text: token.slice(1), kind, last: last || "" });
+      };
+      for (const m of ix.mem.values()) add("@" + m.name, m.kind, "");
+      for (const t of ix.tags) add("#" + t, "tag", "");
+      // 일정에 적힌 날짜(앞날은 오늘로) = 쓴 날
+      for (const ev of state.evBySpace[key] || []) {
+        const d = ev.start && ev.start < today ? ev.start : today;
+        for (const n of ev.members || []) add("@" + cleanName(n), "", d);
+        for (const t of ev.tags || []) add("#" + t, "", d);
+      }
+      for (const l of state.labelsBySpace[key] || []) add(l.t, "", l.last);
+      const RANK = { real: 0, seen: 1, tag: 1, group: 2 }, qj = CAL.jamo(nameKey(q));
+      const list = [...all.values()].sort((a, b) => (b.last > a.last) - (b.last < a.last) ||
+        (RANK[a.kind] ?? 1) - (RANK[b.kind] ?? 1) || a.text.localeCompare(b.text, "ko"));
+      const j = (o) => o.j || (o.j = CAL.jamo(nameKey(o.token)));
+      const pick = [...list.filter((o) => j(o).startsWith(qj)), ...list.filter((o) => !j(o).startsWith(qj) && j(o).includes(qj))];
+      return pick.map((o) => ({ token: o.token, text: o.text, detail: o.kind === "real" ? "멤버" : o.kind === "group" ? "그룹" : "" }));
+    },
+    /** 고른 칩 토큰들("#태그 @이름", null = 모두 풂) → 달력에서 그 일정 강조 (고르기 규칙은 편집기가 정함) */
+    onClick(toks) {
+      if (bridge && bridge.focusLabel) bridge.focusLabel(toks || "");
+    },
+  };
+
   // ------------------------------------------------------------ 저장 못 한 내용 보관 (끊김·충돌 대비)
   /** 키 = 스페이스 키|날짜 → {content, from: 바탕 문서 {content, mtime} | null, at}. 트레이 프로그램이 파일로 남김(앱을 꺼도 유지) */
   let pendMem = {};
@@ -453,6 +528,7 @@
           doc: text,
           readOnly: !canType(),
           tableHtml: MD.tableHtml,
+          labels: o.labels || null,
           onChange(text, immediate) {
             p.lines = text.split("\n");
             // 글을 쓰기 시작하면 빈 노트 안내(마지막 노트 복사 버튼)는 바로 지움
@@ -746,6 +822,7 @@
     footer: $("note-footer"),
     tools: $("note-tools"),
     progress: true,
+    labels: noteLabels,
     key: () => state.base + "|" + state.noteDate,
     fetch: (key, base) => api(`/note?date=${key.split("|").pop()}`, undefined, base),
     pendKey: (key) => (state.space ? state.space.key : "") + "|" + key.split("|").pop(),
@@ -875,6 +952,7 @@
     if (r.html !== lastMonthHtml) { lastMonthHtml = r.html; $("cal-grid").innerHTML = r.html; CAL.fitCells($("cal-grid")); evSel.clear(); }   // 다시 그리면 번호가 바뀌어 선택 풂
     renderTagFilter();
     renderMemberFilter();
+    showPin();   // 다시 그리면 강조가 지워지므로 편집기에서 누른 칩 강조를 다시 칠함
     $("cal-footer").textContent = monthData.failed || `노트 ${r.notes}개 · 완료 ${r.done}/${r.total}`;
   }
 
@@ -1676,7 +1754,25 @@
         else if (box.id === "cal-members") markChips($("cal-groups"), (l) => inGroup(memOf(l), name));
       }
     });
-    box.addEventListener("mouseleave", () => { tagHover(null); clearChipMarks(); });
+    box.addEventListener("mouseleave", () => { tagHover(null); clearChipMarks(); markPin(); });
+  }
+  // 할일 창 편집기에서 누른 칩들 (App.focusLabel) = 칩 호버처럼 강조하되 풀 때까지 남음. 호버가 끝나면 이 강조로 돌아옴
+  let pinLabels = [];   // [{ name, field: tags|members }]
+  /** 칩 줄에서 누른 칩들만 그대로, 나머지는 옅게 (호버 강조와 같은 모양) */
+  function markPin() {
+    if (!pinLabels.length) return;
+    const isPin = (l) => {
+      const i = l.querySelector("input");
+      return !!i && pinLabels.some((p) => (p.field === "tags" ? i.dataset.tag === p.name : !!i.dataset.mem && nameKey(i.dataset.mem) === nameKey(p.name)));
+    };
+    for (const id of CHIP_BOXES) if (Array.from($(id).querySelectorAll("label")).some(isPin)) markChips($(id), isPin);
+  }
+  function showPin() {
+    if (chipDrag && chipDrag.on) return;
+    hoverKey = null;   // 같은 키라도 다시 칠함 (다시 그린 칸·강조를 푼 뒤 옅게 남는 것)
+    tagHover(null);
+    clearChipMarks();
+    markPin();
   }
   chipHover($("cal-members"), "mem", "members");
   chipHover($("cal-groups"), "mem", "members");   // 그룹 칩 = @그룹 을 적은 일정 강조
@@ -1696,22 +1792,25 @@
     if (inp && bridge && bridge.groupMenu) bridge.groupMenu("group", inp.dataset.mem);
   });
   function tagHover(tag, field = "tags") {
-    const key = tag != null ? field + ":" + tag : null;
+    // 호버가 끝나면(tag == null) 편집기에서 누른 칩들 강조로. 여럿이면 하나라도 맞는 일정
+    const preds = tag != null ? [{ name: tag, field }] : pinLabels;
+    const key = preds.map((p) => p.field + ":" + p.name).join("\n");   // "" = 강조 없음 (처음 hoverKey 는 null 이라 늘 다름)
     if (key === hoverKey) return;
     hoverKey = key;
-    const grid = $("cal-grid");
-    const on = tag != null;   // "" = 태그(멤버) 없는 일정
-    // 그룹 = @그룹 을 적은 일정 + 그 구성원 일정
-    const grp = on && field === "members" && !!tag && tag in allGroups();
-    // 멤버는 칩 숨김처럼 nameKey 로 맞춤 (@Kim·@kim·@K im 이 칩 하나), 태그는 글자 그대로
-    const same = field === "members" ? (v) => nameKey(v) === nameKey(tag) : (v) => v === tag;
-    const hit = (v) => same(v) || (grp && inGroup(tag, v));
+    const grid = $("cal-grid"), groups = allGroups();
+    const on = preds.length > 0;   // 이름 "" = 태그(멤버) 없는 일정
+    const hits = preds.map(({ name, field: f }) => {
+      // 그룹 = @그룹 을 적은 일정 + 그 구성원 일정. 멤버는 칩 숨김처럼 nameKey 로 맞춤 (@Kim·@kim·@K im 이 칩 하나), 태그는 글자 그대로
+      const grp = f === "members" && !!name && name in groups;
+      const same = f === "members" ? (v) => nameKey(v) === nameKey(name) : (v) => v === name;
+      return (ev) => { const vs = ev[f] || []; return name ? vs.some((v) => same(v) || (grp && inGroup(name, v))) : !vs.length; };
+    });
     grid.classList.toggle("sp-hover", on);
-    if (on) grid.style.setProperty("--spc", field === "tags" && tag ? tagColor(tag) : "var(--accent)");
+    const one = preds.length === 1 ? preds[0] : null;
+    if (on) grid.style.setProperty("--spc", one && one.field === "tags" && one.name ? tagColor(one.name) : "var(--accent)");
     for (const el of grid.querySelectorAll(".ev[data-k]")) {
       const ev = evOf(el);
-      const vs = (ev && ev[field]) || [];
-      el.classList.toggle("sp-on", !!(on && ev && (tag ? vs.some(hit) : !vs.length)));
+      el.classList.toggle("sp-on", !!(on && ev && hits.some((h) => h(ev))));
     }
   }
   chipHover($("cal-tags"), "tag", "tags");
@@ -1783,9 +1882,15 @@
     const gw = d.ghost.offsetWidth;   // 오른쪽 끝이면 마우스 왼쪽에
     d.ghost.style.left = (e.clientX + 12 + gw <= innerWidth ? e.clientX + 12 : Math.max(0, e.clientX - 12 - gw)) + "px";
     d.ghost.style.top = e.clientY + 10 + "px";
-    d.target = chipTarget(e.clientX, e.clientY, d.items);
+    // 창 밖 = 할일 창 편집기에 놓기 (누른 채라 창 밖 움직임도 이 창으로 옴). 커서 위치는 파이썬이 읽어 할일 창에 넘김
+    const out = e.clientX < 0 || e.clientY < 0 || e.clientX >= innerWidth || e.clientY >= innerHeight;
+    if ((out || d.out) && bridge && bridge.chipOver) bridge.chipOver(out);
+    d.out = out;
+    d.target = out ? null : chipTarget(e.clientX, e.clientY, d.items);
     markDrop(d.target && d.target.el);
   });
+  /** 끈 칩 → 편집기에 넣을 글자 ("#태그 @이름") */
+  const chipTokens = (items) => items.map((c) => (c.kind === "tag" ? "#" + c.name : "@" + cleanName(c.name))).join(" ");
   document.addEventListener("mouseup", () => {
     const d = chipDrag;
     chipDrag = null;
@@ -1795,6 +1900,7 @@
     markDrop(null);
     chipDragged = true;
     setTimeout(() => { chipDragged = false; }, 0);
+    if (d.out && bridge && bridge.chipDrop) bridge.chipDrop(chipTokens(d.items));
     const t = d.target;
     if (!t) return;
     clearChipSel();
@@ -1820,7 +1926,8 @@
     }
     if (errs.length) alert("일정에 더하지 못했습니다.\n" + errs.join("\n"));
   }
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") { clearChipSel(); clearEvSel(); } });
+  // Esc = 고른 것 모두 풂 (달력 일정·칩, 할일 창 노트 칩: 칩을 누르면 편집기 포커스가 없어 편집기 Esc 가 안 받음)
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") { clearChipSel(); clearEvSel(); if (note.editor) note.editor.unpin(); } });
   /** 일정 ev 에 칩이 이미 다 붙었나 (근태의 태그는 셈에서 뺌) */
   const evHasChips = (ev, items) => items.every((c) => c.kind === "tag"
     ? ev.off || (ev.tags || []).includes(c.name)
@@ -2081,6 +2188,26 @@
 
   window.App = {
     setCalDrag(data) { calDrag = data || ""; },
+    /** 달력 칩을 이 창(할일 창) 위로 끌어 옴: 파이썬이 창 안 좌표로 바꿔 줌. x == null = 창 밖 */
+    chipOver(x, y) {
+      const ed = state.mode === "note" && $("note-body").classList.contains("has-editor") ? note.editor : null;
+      if (ed) ed.labelDragOver(canType() ? x : null, y);
+    },
+    /** 달력 칩을 놓음: 그 자리에 "#태그 @이름" 을 넣음 (쓸 수 있을 때만, 저장은 평소처럼 자동) */
+    chipDrop(x, y, text) {
+      const ed = state.mode === "note" && $("note-body").classList.contains("has-editor") ? note.editor : null;
+      if (!ed) return;
+      if (x == null || !canType()) ed.labelDragOver(null);
+      else ed.labelDrop(x, y, text);
+    },
+    /** 할일 창 편집기에서 누른 칩 토큰들("#태그 @이름", 공백 구분. "" = 풀기) → 그 일정 강조 (하나라도 맞으면) */
+    focusLabel(toks) {
+      if (state.mode !== "cal") return;
+      // 태그는 글자 그대로, 이름은 nameKey 로 비교 (tagHover 와 같음)
+      pinLabels = String(toks || "").split(/\s+/).filter((t) => t.length > 1)
+        .map((t) => (t[0] === "#" ? { name: t.slice(1), field: "tags" } : { name: cleanName(t), field: "members" }));
+      showPin();
+    },
     /**
      * 파이썬에서 호출 (바뀐 값만 와도 됨)
      * { mode, theme, space, spaces, calHidden, date, noteDate }
@@ -2118,6 +2245,8 @@
       }
 
       if (moved) {
+        labelCache = null;
+        if (note.editor) note.editor.unpin();   // 다른 스페이스 노트 = 다른 칩 기준 → 달력 강조도 풂
         state.writable = false;
         document.body.classList.remove("writable");
         connect();
