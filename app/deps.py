@@ -7,6 +7,6 @@ import secrets, shutil, socket, socketserver, string, subprocess, tempfile, thre
 import urllib.parse, urllib.request, uuid, winreg, zipfile  # noqa
 
 # 외부 라이브러리
-import pystray, pystray._win32  # noqa
+import pystray, pystray._win32, pystray._util.win32  # noqa
 from PIL import Image, ImageDraw, ImageFont  # noqa
 from PySide6 import QtCore, QtGui, QtNetwork, QtWebChannel, QtWebEngineCore, QtWebEngineWidgets, QtWidgets  # noqa

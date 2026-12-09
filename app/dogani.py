@@ -23,6 +23,7 @@ from ctypes import wintypes
 from urllib.parse import quote
 
 import pystray
+from pystray._util import win32 as tray_win32
 from PIL import Image, ImageDraw
 from PySide6.QtCore import QBuffer, QByteArray, QFile, QIODevice, QObject, QPoint, QRect, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QColor, QCursor, QDesktopServices, QGuiApplication, QPalette, QRegion
@@ -220,9 +221,8 @@ def launch_command():
 
 # ---------------------------------------------------------------- 개발자 옵션: 안정판 ↔ 개발판 전환 (내 PC 개발용)
 # 소스로 한 번 켜면 그 명령을 설정 dev_cmd 에 적어 둠 → 안정판(exe) 트레이 개발자 옵션에서 개발판을 띄움.
-# 개발자 옵션은 버전 줄을 여러 번 눌러야 생김 (동료가 실수로 건드리지 않게). 두 쪽은 같은 설정·노트를 씀
+# 개발자 옵션은 메뉴를 연 채로 버전 줄을 여러 번 눌러야 생김 (동료가 실수로 건드리지 않게). 두 쪽은 같은 설정·노트를 씀
 DEV_TAPS = 7       # 버전 줄을 이만큼 누르면 개발자 옵션이 생김
-DEV_TAP_GAP = 20   # 초. 누를 때마다 메뉴가 닫혀 다시 열어야 하므로 넉넉히
 
 
 def dev_options_on(cfg):
@@ -367,13 +367,49 @@ def make_icon_image(color):
     return img
 
 
+WM_RBUTTONUP = 0x0205
+
+
 class FreshMenuIcon(pystray.Icon):
-    """우클릭 시점에 메뉴를 다시 만들어 항상 최신 상태를 보여준다(트레이 스레드에서 실행)."""
+    """우클릭 시점에 메뉴를 다시 만들어 항상 최신 상태를 보여준다(트레이 스레드에서 실행).
+    항목 콜백이 keep_open 을 켜면 같은 자리에 메뉴를 다시 연다: 윈도우 메뉴는 누르면 닫히는데
+    버전 줄 여러 번 누르기는 메뉴를 연 채로 해야 자연스러움"""
 
     def _on_notify(self, wparam, lparam):
-        if lparam == 0x0205:  # WM_RBUTTONUP
+        if lparam != WM_RBUTTONUP:
+            return super()._on_notify(wparam, lparam)
+        if getattr(self, "in_menu", False):   # 메뉴를 연 채로 아이콘을 다시 우클릭: 메뉴 안 루프에서 또 불림
+            return None
+        self.in_menu = True
+        try:
+            self.menu_loop()
+        finally:
+            self.in_menu = False
+        return None
+
+    def menu_loop(self):
+        pt = wintypes.POINT()
+        user32.GetCursorPos(ctypes.byref(pt))
+        self.menu_taps = 0   # 버전 줄 누른 횟수. 메뉴를 새로 열 때마다 처음부터
+        while True:
             self._update_menu()
-        return super()._on_notify(wparam, lparam)
+            if not self._menu_handle:
+                return None
+            self.keep_open = False
+            self.show_menu(pt)
+            if not self.keep_open:
+                return None
+
+    def show_menu(self, pt):
+        """pystray 우클릭 메뉴 띄우기와 같되 자리를 받음 (다시 열 때 지금 커서가 아니라 처음 자리에)"""
+        tray_win32.SetForegroundWindow(self._hwnd)   # 트레이 창이 앞에 있어야 메뉴 밖 클릭에 닫힘
+        hmenu, descriptors = self._menu_handle
+        index = tray_win32.TrackPopupMenuEx(
+            hmenu, tray_win32.TPM_RIGHTALIGN | tray_win32.TPM_BOTTOMALIGN | tray_win32.TPM_RETURNCMD,
+            pt.x, pt.y, self._menu_hwnd, None)
+        tray_win32.PostMessage(self._hwnd, 0, 0, 0)   # WM_NULL: 안 보내면 곧바로 다시 여는 메뉴가 안 뜨거나 바로 닫힘
+        if index > 0:
+            descriptors[index - 1](self)
 
 
 def amp(text):
@@ -390,6 +426,7 @@ class Tray(QObject):
         super().__init__()
         self.app = app
         self.icon = FreshMenuIcon(APP_NAME, make_icon_image(ICON_COLORS["off"]), APP_NAME)
+        self.dev_unlocked = False   # 이번에 버전 줄을 눌러 켬. 설정 저장은 메인 스레드라 바로 다시 여는 메뉴는 이걸 봄
         self.icon.menu = pystray.Menu(lambda: self.build_menu())
 
     def emit(self, name, arg=None):
@@ -538,17 +575,24 @@ class Tray(QObject):
 
     def version_item(self):
         """버전 줄. 여러 번 누르면 개발자 옵션이 켜지고, 켜지면 같은 줄에 하위 메뉴(전환)가 붙음.
-        메뉴 줄을 따로 늘리지 않아 동료 PC 와 모양이 같음 (소스 실행은 늘 켜짐)"""
+        메뉴 줄을 따로 늘리지 않아 동료 PC 와 모양이 같음 (소스 실행은 늘 켜짐).
+        끄는 메뉴는 두지 않음: 숨긴 옵션이라 한 번 켠 사람(개발자)만 씀. 끄려면 설정 dev_options 를 지움"""
         Item = pystray.MenuItem
         cfg = self.app.cfg
         text = lambda i: liveupdate.version_text()  # noqa: E731
-        if not dev_options_on(cfg):
-            return Item(text, self.emit("version_tap"))
+        if not (self.dev_unlocked or dev_options_on(cfg)):
+            return Item(text, self.version_tap)
         label, cmd = switch_target(cfg)
-        items = [Item(label, self.emit("switch_build"), enabled=bool(cmd))]
-        if getattr(sys, "frozen", False):
-            items.append(Item("개발자 옵션 숨기기", self.emit("dev_options_off")))
-        return Item(text, pystray.Menu(*items))
+        return Item(text, pystray.Menu(Item(label, self.emit("switch_build"), enabled=bool(cmd))))
+
+    def version_tap(self, icon, item):
+        """트레이 스레드. 메뉴를 연 채로 버전 줄을 DEV_TAPS 번 누르면 개발자 옵션이 생김 (예전 휴대폰의 빌드 번호 누르기처럼).
+        숨긴 옵션이라 알림 없이 메뉴만 다시 열어 둠 → 다 누르면 같은 줄에 하위 메뉴가 붙어 보임"""
+        icon.menu_taps += 1
+        icon.keep_open = True
+        if icon.menu_taps >= DEV_TAPS:
+            self.dev_unlocked = True
+            self.command.emit("dev_options_on", None)
 
     def update(self):
         share = self.app.share
@@ -1429,23 +1473,6 @@ class doganiApp(QObject):
         self.bg_result.connect(self.on_bg_result)
         self.team_timer = QTimer(self, interval=TEAM_POLL_MS, timeout=self.poll_team)
 
-    def version_tap(self):
-        """버전 줄을 DEV_TAPS 번 누르면 개발자 옵션이 생김 (예전 휴대폰의 빌드 번호 누르기처럼)"""
-        if dev_options_on(self.cfg):
-            self.tray.notify("이미 개발자 옵션이 켜져 있습니다.")
-            return
-        now = time.monotonic()
-        last = getattr(self, "dev_tap_at", None)
-        self.dev_taps = getattr(self, "dev_taps", 0) + 1 if last is not None and now - last < DEV_TAP_GAP else 1
-        self.dev_tap_at = now
-        left = DEV_TAPS - self.dev_taps
-        if left <= 0:
-            self.dev_taps = 0
-            self.cfg["dev_options"] = True
-            self.tray.notify("개발자 옵션을 켰습니다.\n트레이 메뉴에서 확인할 수 있습니다.")
-        elif left <= 3:
-            self.tray.notify(f"개발자 옵션까지 {left}번 남았습니다.")
-
     def save_later(self):
         self.save_timer.start()
 
@@ -2232,10 +2259,8 @@ class doganiApp(QObject):
             if cmd:   # 메뉴를 연 뒤 파일이 사라졌으면 그대로 둠
                 self.live_update.restart(cmd, child_env() if getattr(sys, "frozen", False) else None)
             return
-        elif name == "version_tap":
-            self.version_tap()
-        elif name == "dev_options_off":
-            cfg["dev_options"] = False
+        elif name == "dev_options_on":
+            cfg["dev_options"] = True
         elif name == "quit":
             save_config(cfg)
             if share:

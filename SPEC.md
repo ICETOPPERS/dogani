@@ -47,7 +47,7 @@ Windows 전용 단일 프로그램. 노트 서버, 오버레이 뷰어, 트레�
 | `tools/fake_pc.py` | 이 PC 에서 다른 PC 하나를 소스로 띄움 (설정 `%TEMP%\dogani-pc-<이름>`·포트·실행 확인 이름을 따로). 두 PC 확인용 |
 | `tools/test_all.py` | 시험 묶음(Python·JS, `--e2e` 면 화면 2개도)을 한 번에 돌리고 CHECKSHEET "시험" 에 붙일 한 줄(`- 날짜 Python N/N · node N/N …`)을 출력. 하나라도 실패하면 종료 코드 1 |
 | `tools/sandbox.py`·`sandbox_run.ps1` | Windows Sandbox 로 깨끗한 PC 시험: 설치·실행·덮어 설치·자동 업데이트식 설치·제거 자동(창은 최소화, `--show` 면 그대로. 이미 떠 있으면 멈춤. 끝나면 닫음, `--keep` 이나 시간 초과면 열어 둠), `pc` 는 켜 둔 채로 다른 IP 의 PC. Sandbox 는 스마트 앱 컨트롤이 켜져 있어 서명 없는 설치 파일을 막으므로 안에서 끄고(관리되는 회사 PC 와 같게) 진행, `pc` 는 Sandbox 방화벽도 끔 |
-| `app/liveupdate.py` | exe에서는 버전 표시, 소스 실행에서는 `devreload` 연결 |
+| `app/liveupdate.py` | 버전 표시(소스 실행은 `마지막 태그 (앱 수정됨)`), 소스 실행에서는 `devreload` 연결 |
 | `app/devreload.py` | 개발 중 ui 변경 시 새로 고침, .py 변경 시 재시작 |
 | `app/deps.py` | exe에 넣을 모듈 목록. 여기 없는 모듈은 받은 코드에서 import할 수 없음 |
 | `app/ui/` | 오버레이 UI |
@@ -119,7 +119,7 @@ Windows 전용 단일 프로그램. 노트 서버, 오버레이 뷰어, 트레�
 | `windows` | 창마다 `pos`·`panel`(마지막으로 직접 고른 크기)·`open`, 모니터별 `screens`(작업 영역 기준 위치)·`sizes`(크기)·`screen`(마지막 모니터) |
 | `wake_click`, `theme` | 표시 옵션 |
 | `dev_cmd` | 소스로 켤 때 적는 개발판 실행 명령 `[pythonw, dogani.py]`. 안정판 트레이 `개발판으로 전환` 이 씀 (6절) |
-| `dev_options` | `true` 면 안정판 트레이 버전 줄에 하위 메뉴(개발자 옵션)를 붙임. 버전 줄을 7번 눌러 켜고 `개발자 옵션 숨기기` 로 끔 (6절) |
+| `dev_options` | `true` 면 안정판 트레이 버전 줄에 하위 메뉴(개발자 옵션)를 붙임. 트레이 메뉴를 연 채로 버전 줄을 7번 눌러 켬. 끄는 메뉴는 없음(설정에서 지움) (6절) |
 | `ui` | 이 PC 화면 설정: `fz`(글자 크기)·`calSide`(필터 사이드바)·`calSecs`(`{order, folded}`). 다른 키는 버림, 값 하나 JSON 4000자까지 |
 
 `dogani.json`·`space.json`·`team.json`·키 파일이 JSON 으로 읽히지 않으면(깨짐·객체 아님) 같은 폴더에 `<이름>.broken-<연월일-시분초>` 로 옮긴 뒤 기본값으로 새로 만들고 트레이 알림으로 알림. 읽기 자체가 실패(OSError)하면 옮기지 않음. `space.json` 이 깨지면 스페이스 id 가 새로 생기므로 팀원은 다시 초대해야 함 (백업에서 id 를 되살리면 그대로 이어짐).
@@ -173,7 +173,7 @@ Ed25519 개인키 `sign_key` 와 초대장 목록 `invites` 를 둠. 호스트 �
 - 배포 서명: 태그 커밋에 `app/release.sig`(JSON `tag`·`key`·`sig`·`files`)를 넣음. 서명 대상은 `dogani-release\n` + `{"files": {상대 경로: sha256}, "tag": 태그}`(키 정렬, 공백 없는 JSON)이고, sha256 은 글자 파일(`codesign.TEXT_EXTS`)만 CRLF 를 LF 로 바꾼 뒤 계산함(GitHub zip 은 `*.bat` 을 CRLF 로 줌). `editor/` 와 `release.sig` 자신은 뺌. 받는 쪽은 풀기 전에(받아 둔 `app.new` 를 지우기 전에) 태그 이름·`updater.SIGN_KEYS` 의 공개키·서명·파일 목록(더하거나 빠진 파일 포함)을 확인하고, 하나라도 다르면 받지 않고 `SignatureError` 를 `launcher.log` 에 남김. 거절한 태그는 `%APPDATA%\dogani\app.rejected` 에 적어 더 새 태그가 나올 때까지 다시 받지 않음. 지금 실행 중인 코드의 키로만 확인하므로 키를 바꿀 때는 예전 키로 서명한 태그에서 `SIGN_KEYS` 에 새 키를 더하고, 동료 PC 가 모두 그 태그 이후로 올라온 뒤에 새 키로만 서명함(최신 태그 하나만 받으므로 중간 태그를 건너뛴 PC 는 새 키를 모름). 거절한 태그 이름은 다시 받지 않으므로 서명을 고쳐 올릴 때는 새 태그 이름을 씀. 런처 설치 파일은 서명 대상이 아님. 개인 키는 배포 PC 의 `~/.dogani/release_key`(저장소 밖)에 둠.
 - 태그 순서: `git add` 를 다 한 뒤 `python tools/sign_release.py vYY.MM.DD.NN`(인덱스를 서명하고 `release.sig` 를 `git add`) → 커밋 → 태그(`python tools/release.py tag vYY.MM.DD.NN`, HEAD 의 서명이 그 태그 이름으로 맞는지 다시 확인함). 서명 없는 태그는 동료 PC 가 받지 않음. 스크립트는 키가 스테이징된 `app/updater.py` 와 직전 버전 태그의 `SIGN_KEYS` 에 모두 있을 때만 서명함(직전 태그가 서명 도입 전이면 그 확인은 건너뜀). 합치기 충돌 중이면 서명하지 않음.
 - 소스 실행은 업데이트를 받지 않음.
-- 개발자 옵션 · 안정판 ↔ 개발판 전환(내 PC 개발용): 트레이 버전 줄을 20초 안 간격으로 7번 누르면(3번 남았을 때부터 트레이 알림) 설정 `dev_options` 가 켜지고 같은 버전 줄에 하위 메뉴가 붙음(메뉴 줄은 늘리지 않음). 소스 실행은 늘 붙음. 하위 메뉴는 전환 한 줄과(exe 만) `개발자 옵션 숨기기`. 소스로 켜면 그 명령을 설정 `dev_cmd` 에 적음. 안정판(exe)은 `개발판으로 전환`(`dev_cmd` 의 두 파일이 있을 때만 누를 수 있음), 개발판은 `안정판으로 전환`(설치된 exe, HKCU Uninstall `InstallLocation`\dogani.exe 가 있을 때만). 누르면 `liveupdate.restart` 로 설정 저장·서버·트레이를 끄고 mutex 를 놓은 뒤 상대를 띄우고 끝남(못 띄우면 자기 자신을 다시 띄움. 띄운 개발판이 시작하다 죽는 것은 알아채지 못함 → 그때는 dogani 를 직접 켬). exe 에서 개발판을 띄울 때는 `_PYI*`·`_MEI*`·`QT*`·`QML*`·`DOGANI_CODE_DIR` 환경 변수, exe 폴더를 가리키는 `QT*`·`QML*` 값과 PATH 항목을 뺌(`child_env`, 사용자가 둔 Qt 설정은 남김). 두 쪽은 같은 설정·노트를 씀. 자동 실행은 개발판에서 켜도 설치된 exe 를 적음(`autostart_command`, exe 가 없으면 소스 명령). 소스로 켤 때 자동 실행 값이 설치된 exe 와 다르면(예전에 소스에서 켬) 고쳐 씀(`keep_autostart_stable`, `DOGANI_HOME` 이 있으면 안 함).
+- 개발자 옵션 · 안정판 ↔ 개발판 전환(내 PC 개발용): 트레이 메뉴를 연 채로 버전 줄을 7번 누르면 설정 `dev_options` 가 켜지고 같은 버전 줄에 하위 메뉴가 붙음(메뉴 줄은 늘리지 않음). 누를 때마다 메뉴를 같은 자리에 다시 열어 둠(`FreshMenuIcon.keep_open`, 윈도우 메뉴는 누르면 닫히므로). 숨긴 옵션이라 알림은 없고, 다 누르면 다시 열린 메뉴의 버전 줄에 하위 메뉴가 붙음. 메뉴를 새로 열면 처음부터 셈. 소스 실행은 늘 붙음. 하위 메뉴는 전환 한 줄뿐이고 끄는 메뉴는 없음(숨긴 옵션이라 켠 사람만 씀, 끄려면 설정 `dev_options` 를 지움). 소스로 켜면 그 명령을 설정 `dev_cmd` 에 적음. 안정판(exe)은 `개발판으로 전환`(`dev_cmd` 의 두 파일이 있을 때만 누를 수 있음), 개발판은 `안정판으로 전환`(설치된 exe, HKCU Uninstall `InstallLocation`\dogani.exe 가 있을 때만). 누르면 `liveupdate.restart` 로 설정 저장·서버·트레이를 끄고 mutex 를 놓은 뒤 상대를 띄우고 끝남(못 띄우면 자기 자신을 다시 띄움. 띄운 개발판이 시작하다 죽는 것은 알아채지 못함 → 그때는 dogani 를 직접 켬). exe 에서 개발판을 띄울 때는 `_PYI*`·`_MEI*`·`QT*`·`QML*`·`DOGANI_CODE_DIR` 환경 변수, exe 폴더를 가리키는 `QT*`·`QML*` 값과 PATH 항목을 뺌(`child_env`, 사용자가 둔 Qt 설정은 남김). 두 쪽은 같은 설정·노트를 씀. 자동 실행은 개발판에서 켜도 설치된 exe 를 적음(`autostart_command`, exe 가 없으면 소스 명령). 소스로 켤 때 자동 실행 값이 설치된 exe 와 다르면(예전에 소스에서 켬) 고쳐 씀(`keep_autostart_stable`, `DOGANI_HOME` 이 있으면 안 함).
 - 받은 코드가 import 중에 죽으면 그 폴더에서 올라온 모듈을 모두 내리고 같은 프로세스에서 내장 코드로 실행함. 시작(`main()`) 중에 죽으면 내장 코드로 새 프로세스를 띄우고(`DOGANI_SAFE=1`, 업데이트 건너뜀) 앞 프로세스는 끝냄. 어느 경우든 그 버전을 `%APPDATA%\dogani\app.bad` 에 적어 다음 실행부터 건너뛰고, 같은 태그는 받지도 바꿔 끼우지도 않음(폴더는 남김, 버전을 모르면 지움). 다시 띄운 내장 코드까지 시작하다 죽으면 환경 탓으로 보고 `app.bad` 를 지움.
 - 런처 오류(업데이트 확인 실패·받은 코드·내장 코드 실패)는 `%APPDATA%\dogani\launcher.log` 에 traceback 과 함께 남김. 256KB 를 넘으면 새로 씀.
 - `deps.py` 나 `launcher.py` 를 고치면 exe와 설치 파일을 다시 빌드해 Release 로 올림. 설치된 exe 가 알아서 받아 설치함(아래).

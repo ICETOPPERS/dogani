@@ -21,9 +21,8 @@ MUTEX = None  # dogani.main 이 single_instance() 핸들을 넣어 둔다 (재�
 
 
 def version_text():
-    """트레이 표시용: exe = v26.11.06.02, 소스 실행 = 버전 (최신)"""
-    state = getattr(INSTANCE, "state", "") if INSTANCE else ""
-    return f"{VERSION} ({state})" if state else VERSION
+    """트레이 표시용: exe = v26.11.06.02, 소스 실행 = v26.11.06.02 (앱 수정됨)"""
+    return VERSION
 
 
 INSTANCE = None
@@ -33,7 +32,6 @@ class LiveUpdate(QObject):
     def __init__(self, app):
         super().__init__(app)
         self.app = app
-        self.state = "" if getattr(sys, "frozen", False) else "최신"  # 개발 PC 는 배포하는 쪽이라 늘 최신
         if getattr(sys, "frozen", False):
             # 런처 설치 파일은 커서 켤 때 받으면 시작이 늦어짐 → 켜고 1분 뒤 백그라운드로 받아 두고 다음에 켤 때 설치
             t = threading.Timer(60, self.stage_launcher)

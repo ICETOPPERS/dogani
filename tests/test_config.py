@@ -205,26 +205,21 @@ class SwitchBuildTest(unittest.TestCase):
         self.assertTrue(dogani.dev_options_on({}))
 
     def test_version_tap(self):
-        self.frozen(True)
-        app = mock.Mock(cfg={})
-        app.mock_add_spec(["cfg", "tray"])
-        tap = lambda: dogani.doganiApp.version_tap(app)  # noqa: E731
-        clock = mock.patch.object(dogani.time, "monotonic")
-        now = clock.start()
-        self.addCleanup(clock.stop)
-        now.return_value = 100.0
+        """메뉴를 연 채로 누를 때마다 다시 열어 두고, DEV_TAPS 번째에 켬 (알림 없음)"""
+        tray = mock.Mock(dev_unlocked=False)
+        icon = mock.Mock(menu_taps=0, keep_open=False)
+        tap = lambda: dogani.Tray.version_tap(tray, icon, None)  # noqa: E731
         for _ in range(dogani.DEV_TAPS - 1):
+            icon.keep_open = False
             tap()
-        self.assertNotIn("dev_options", app.cfg)
-        self.assertEqual(app.tray.notify.call_args[0][0], "개발자 옵션까지 1번 남았습니다.")
-        now.return_value += dogani.DEV_TAP_GAP + 1   # 너무 늦게 누르면 처음부터
+            self.assertTrue(icon.keep_open)
+        self.assertFalse(tray.dev_unlocked)
+        tray.command.emit.assert_not_called()
         tap()
-        self.assertNotIn("dev_options", app.cfg)
-        for _ in range(dogani.DEV_TAPS - 1):
-            tap()
-        self.assertIs(app.cfg["dev_options"], True)
-        tap()
-        self.assertEqual(app.tray.notify.call_args[0][0], "이미 개발자 옵션이 켜져 있습니다.")
+        self.assertTrue(tray.dev_unlocked)
+        self.assertTrue(icon.keep_open)   # 다시 열린 메뉴에서 버전 줄에 하위 메뉴가 붙어 보이게
+        tray.command.emit.assert_called_once_with("dev_options_on", None)
+        tray.notify.assert_not_called()
 
     def test_keep_autostart_stable(self):
         self.frozen(False)

@@ -82,25 +82,29 @@ DETACHED = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROU
 
 
 # ---------------------------------------------------------------- 내 버전
+DEV_LABEL = "앱 수정됨"   # 소스 실행 표시
+
+
 def current_version():
     """지금 실행 중인 코드의 버전 {"id": 태그, "label": 태그}"""
     try:
         with open(os.path.join(CODE_DIR, "version.json"), encoding="utf-8") as f:
             return json.load(f)
     except (OSError, ValueError):
-        return {"id": "", "label": "개발 중" if not FROZEN else ""}
+        return {"id": "", "label": DEV_LABEL if not FROZEN else ""}
 
 
 def version_label():
-    """exe = 받은/빌드한 버전, 소스 실행 = 마지막 태그 + 개발 중"""
+    """exe = 받은/빌드한 버전, 소스 실행 = 마지막 태그 (앱 수정됨).
+    예전엔 '개발 중 (최신)' 이었는데 '최신' 이 업데이트 확인 결과처럼 읽혀서, 태그 그대로가 아니라는 것만 알림"""
     if FROZEN:
         return current_version().get("label", "")
     try:
         tag = subprocess.run(["git", "-C", REPO_DIR, "describe", "--tags", "--abbrev=0"], capture_output=True,
                              check=True, creationflags=NO_WINDOW).stdout.decode().strip()
-        return f"{tag} 개발 중"
+        return f"{tag} ({DEV_LABEL})"
     except (OSError, subprocess.CalledProcessError):
-        return "개발 중"
+        return DEV_LABEL
 
 
 # ---------------------------------------------------------------- 받는 쪽 (GitHub)
