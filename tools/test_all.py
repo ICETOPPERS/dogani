@@ -50,7 +50,7 @@ def node_summary(code, out):
 
 
 def e2e_summary(code, out):
-    """e2e_ui.py 끝줄 'N/M 통과'."""
+    """e2e_ui.py·e2e_app.py 끝줄 'N/M 통과'."""
     m = re.findall(r"(\d+)/(\d+) 통과", out)
     return (int(m[-1][0]), int(m[-1][1])) if m else None
 
@@ -67,6 +67,7 @@ def main():
               ("node", [node, "--test", "tests/"], node_summary)]
     if a.e2e:
         suites.append(("e2e", [PY, "tests/e2e_ui.py"], e2e_summary))
+        suites.append(("e2e 앱", [PY, "tests/e2e_app.py"], e2e_summary))
 
     parts, failed = [], False
     for name, cmd, summarize in suites:

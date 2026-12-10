@@ -817,7 +817,7 @@ body.chip-dragging #cal-spaces label:hover { background: none; color: inherit; }
 /* 칩 앞 눈 = 보이기·숨기기 (칩 나머지 클릭 = 고르기). 숨긴 칩 = 빗금. 누르기 쉽게 둘레 3px 까지 (여백은 음수 margin 으로 상쇄) */
 .cal-spaces .eye { display: flex; flex: none; margin: -3px -1px -3px -4px; padding: 3px; opacity: .6; }
 .cal-spaces .eye:hover { opacity: 1; }
-.cal-spaces .eye svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.cal-spaces .eye svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .cal-spaces label:has(input:checked) .eye-x { display: none; }
 .chip-ghost .eye { display: none; }
 /* 그달 일정이 없는 칩 (노트에만 적힘·골라 둠) = 숨길 일정이 없어 눈만 없음. 모양은 다른 칩과 같음 (DESIGN.md 「칩」) */

@@ -27,7 +27,7 @@
     noteDate: iso(new Date()),
     calYM: iso(new Date()).slice(0, 7),
     calView: "month",
-    status: "offline", // online | offline | blocked(팀 로그인 풀림)
+    status: "offline", // online | connecting(붙는 중, 트레이엔 안 알림) | offline | blocked(팀 로그인 풀림)
     es: null,
     retryTimer: null,
     writable: false,
@@ -67,7 +67,7 @@
     offline: "연결할 수 없습니다.",
     blocked: "로그인이 풀렸습니다. 트레이 > 스페이스에서 초대장으로 다시 참여해 주세요.",
     not_member: "이 스페이스의 팀원이 아닙니다. 트레이 > 다른 스페이스에 참여하기 로 들어와 주세요.",
-    no_space: "그 PC 에 이 스페이스가 없습니다.",
+    no_space: "스페이스를 찾지 못했습니다. 주인에게 스페이스가 그대로 있는지 확인해 주세요.",
     client_only: "접속 키가 맞지 않습니다. 두 PC 의 dogani 버전을 확인해 주세요.",
     conflict: "그 사이 파일이 바뀌어 저장하지 않았습니다. 다시 불러옵니다.",
     read_only: "편집 권한이 없습니다.",
@@ -95,7 +95,9 @@
     const sp = state.space;
     state.base = sp && sp.server ? "http://" + sp.server + sp.prefix : "";
     state.status = "";
-    setStatus("offline");   // 상태를 비웠으므로 항상 실행 (일정 다시 그리기 포함, 새 base 기준)
+    // 상태를 비웠으므로 항상 실행 (일정 다시 그리기 포함, 새 base 기준).
+    // 붙는 중은 offline 이 아니라 connecting: 탭을 바꿀 때마다 끊김 빗금이 잠깐 깜빡이지 않게 (트레이엔 안 알림)
+    setStatus(state.base ? "connecting" : "offline");
     if (!state.base) return;
 
     const es = new EventSource(state.base + "/events");
@@ -186,8 +188,12 @@
   }
   const shownSpaces = () => schedSpaces().filter((s) => !state.calHidden.has(s.key));
   /** 일정을 고칠 수 있음 = 쓰기 권한 + 그 일정이 있는 스페이스가 모두 연결됨 (꺼진 호스트에 쓰다 멈추지 않게) */
-  /** 연결됨: 지금 보는 스페이스는 이 창의 SSE 상태, 나머지는 트레이가 알려준 상태 */
-  const spOnline = (sp) => !!sp && (state.space && sp.key === state.space.key ? state.status === "online" : sp.status === "online");
+  /** 연결됨: 지금 보는 스페이스는 이 창의 SSE 상태(붙는 중이면 트레이가 알던 상태), 나머지는 트레이가 알려준 상태 */
+  const spOnline = (sp) => {
+    if (!sp) return false;
+    const cur = state.space && sp.key === state.space.key && state.status !== "connecting";
+    return (cur ? state.status : sp.status) === "online";
+  };
   const canEdit = (ev) => (ev.spaces || []).every((k) => { const sp = spaceByKey(k); return spOnline(sp) && !state.roSpaces.has(k); });
 
   async function loadSchedule(sp) {

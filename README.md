@@ -182,6 +182,7 @@ app\run.bat
 python -m unittest discover -s tests -v
 node --test tests/
 python tests/e2e_ui.py
+python tests/e2e_app.py
 ```
 
 ### 편집기 빌드

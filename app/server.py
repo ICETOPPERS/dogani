@@ -591,7 +591,7 @@ class Handler(BaseHTTPRequestHandler):
             elif len(parts) >= 4 and parts[1] == "api" and parts[2] == "s":
                 host = self.share.spaces.get(parts[3])
                 if not host:
-                    return self._send_json({"error": "no_space", "message": "이 PC 에 그 스페이스가 없습니다."}, 404)
+                    return self._send_json({"error": "no_space", "message": "스페이스를 찾지 못했습니다."}, 404)
                 self._space_api(host, method, "/" + (parts[4] if len(parts) > 4 else ""), qs, ctx)
             else:
                 self._send_json({"error": "not found"}, 404)

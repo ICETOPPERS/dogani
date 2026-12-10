@@ -1887,7 +1887,7 @@ class doganiApp(QObject):
         if status == 0:
             return False, f"{host} 에 연결하지 못했습니다.\n주소와 그 PC 의 dogani 가 켜져 있는지 확인해 주세요."
         if status == 404:
-            return False, "그 PC 에 이 스페이스가 없습니다.\n주인에게 확인해 주세요."
+            return False, "스페이스를 찾지 못했습니다.\n주인에게 스페이스가 그대로 있는지 확인해 주세요."
         return False, res.get("message") or f"실패했습니다. (HTTP {status})"
 
     def join_space(self):
