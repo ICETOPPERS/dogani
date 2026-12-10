@@ -17,6 +17,7 @@ body.asleep #panel { pointer-events: none; }
   --tint-ink: #000;                         /* 칩 글자 = 데이터 색에 이 색을 섞어 대비 확보 */
   --border: rgba(0, 0, 0, 0.12);
   --text: #222;
+  --text-body: color-mix(in srgb, var(--text) 90%, transparent);   /* 노트 일반 줄 = --text 보다 살짝 옅게 (할일·제목은 --text) */
   --text-muted: #8a8a8a;
   --text-faint: #ababab;
   --accent: #2f80ed;
@@ -41,6 +42,7 @@ body.asleep #panel { pointer-events: none; }
   --tint-ink: #fff;
   --border: rgba(255, 255, 255, 0.12);
   --text: #dadada;
+  --text-body: color-mix(in srgb, var(--text) 90%, transparent);
   --text-muted: #8f8f8f;
   --text-faint: #666;
   --accent: #8a7cf8;
@@ -140,7 +142,8 @@ html, body {
 /* 내려 읽을 때 글이 일정 칩·도구 막대 밑에서 칼같이 잘리지 않게 위 끝을 흐림 (app.js 가 .scrolled 를 붙임) */
 #note-body .cm-scroller.scrolled { -webkit-mask-image: linear-gradient(transparent 4px, #000 24px); mask-image: linear-gradient(transparent 4px, #000 24px); }
 #note-body .cm-content { padding: 8px 16px 40px 22px; caret-color: var(--text); }
-#note-body .cm-line { padding: 0; }
+#note-body .cm-line { padding: 0; color: var(--text-body); }
+#note-body .cm-line:is(.cm-task, .cm-h) { color: var(--text); }   /* 할일·제목 = 강조 줄은 그대로 */
 #note-body .cm-cursor { border-left-color: var(--text); }
 #note-body .cm-selectionBackground { background: color-mix(in srgb, var(--accent) 22%, transparent) !important; }
 /* 왼쪽 여백(줄 손잡이 자리) = 손잡이와 같은 손 커서 → 손잡이·줄 사이를 오가도 손↔화살표 안 바뀜. 글자 줄만 I */
@@ -284,22 +287,24 @@ body.writable .task-checkbox { cursor: pointer; }
   padding: 0 4px;
   font-size: .92em;
 }
-/* 노트의 아는 #태그·@이름 = 달력 칩과 같은 모양 (DESIGN.md 「노트 칩」). 태그는 .tag-chip 색 공식, 멤버·그룹은 테두리 칩 */
+/* 노트의 아는 #태그·@이름 = 달력 칩과 같은 모양 (DESIGN.md 「노트 칩」). 태그는 .tag-chip 색 공식, 멤버·그룹은 테두리 칩.
+   글자는 em: 본문(14px)에선 달력 칩과 같은 11px, 제목·작은 설명 줄에선 그 줄 글자를 따라 커지고 작아짐 (테두리·여백은 px 고정) */
 .cm-chip {
-  display: inline-block; padding: 1px 8px; margin: 0 1px; line-height: normal; font-size: calc(11px * var(--fz, 1)); white-space: nowrap;
+  display: inline-block; padding: 1px 8px; margin: 0 1px; line-height: normal; font-size: .786em; white-space: nowrap;
   border: 1px solid var(--border); border-radius: 999px; color: var(--text); cursor: pointer;
 }
 .cm-chip.tag-chip { padding: 2px 8px; }
 .cm-chip.mem-real, .cm-chip.mem-group { background: var(--bg-hover); }
 .cm-chip.mem-seen { border-style: dashed; }
-.cm-chip .person-ic { width: calc(10px * var(--fz, 1)); height: calc(10px * var(--fz, 1)); margin-right: 4px; vertical-align: -1px; }
+.cm-chip .person-ic { width: .91em; height: .91em; margin-right: 4px; vertical-align: -1px; }
 body.asleep .cm-chip.tag-chip { background: transparent !important; }   /* 투명할 때 = 달력 태그 칩처럼 바탕 없이 */
 .cm-chip.chip-on { outline: 1px solid var(--accent); outline-offset: 1px; }   /* 누른 칩 = 달력에서 강조 중 */
 .cm-chip.chip-cur:not(.chip-on) { outline: 1px dashed var(--text-muted); outline-offset: 1px; }   /* 커서가 바로 앞·뒤 = 한 번 더 화살표면 안으로 */
-.cm-checked-text .cm-chip { opacity: .7; }
+.cm-checked-text .cm-chip, .cm-later-text .cm-chip { opacity: .7; }
 /* 달력 칩을 끌어 올 때 놓일 자리 */
 .cm-chip-caret { position: absolute; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--accent); pointer-events: none; z-index: 5; }
 .cm-chip-caret[hidden] { display: none; }
+.cm-chip-drop { opacity: .5; }   /* 노트 칩을 끄는 동안 놓일 자리에 끼워 그린 칩 = 아직 놓지 않았다는 표시 */
 /* #·@ 자동완성 목록 (편집기 기본 색 대신 오버레이 토큰) */
 .cm-tooltip.cm-tooltip-autocomplete {
   border: 1px solid var(--border); border-radius: 6px; background: var(--bg-solid); color: var(--text);
@@ -385,7 +390,8 @@ body.asleep .cm-chip.tag-chip { background: transparent !important; }   /* 투�
   transform: rotate(45deg);
 }
 .cm-checked-text { text-decoration: line-through; color: var(--text-muted); }
-.cm-checked-text .cm-tag { opacity: .7; }
+.cm-later-text { color: var(--text-muted); }   /* 나중 할일 [>] 글자 = 한 단계 옅게 (끝난 할일과 같은 색, 취소선 없음) */
+.cm-checked-text .cm-tag, .cm-later-text .cm-tag { opacity: .7; }
 
 /* 인용·콜아웃 */
 .cm-quote, .cm-callout { padding-left: calc(var(--q) * 14px) !important; padding-right: 12px !important; }
@@ -748,6 +754,11 @@ body.chip-dragging #cal-spaces label:hover { background: none; color: inherit; }
   padding: 3px 10px; border: 0; border-radius: 6px; background: transparent;
   color: var(--text-muted); font: inherit; font-size: 12px; cursor: pointer;
 }
+.space-tab { display: flex; align-items: center; gap: 4px; }
+.space-tab-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* 스페이스 아이콘 = 위치 (모니터 = 내 PC 디스크 폴더, 지구 = 네트워크). 끊김·폴더 못 엶 = 빗금 (.space-off) */
+.space-ic { width: 12px; height: 12px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.space-n { flex: none; font-size: 10px; font-weight: 400; color: var(--text-muted); }   /* 인원 수 (둘 이상일 때) */
 .space-tab:hover { background: var(--bg-hover); color: var(--text); }
 .space-tab.active { background: var(--bg-hover); color: var(--text); font-weight: 600; }
 #view-note .progress-text:empty { display: none; }
@@ -803,11 +814,18 @@ body.chip-dragging #cal-spaces label:hover { background: none; color: inherit; }
 #cal-spaces label:hover { background: var(--bg-hover); color: var(--text); }
 #cal-spaces label:has(input:checked) { background: var(--bg-hover); color: var(--text); font-weight: 600; }
 .cal-tags label.no-tag { border-color: transparent; padding: 1px 4px; font-size: 10px; }
-.cal-tags label.no-tag:not(:has(input:checked)) { text-decoration: line-through; }
+/* 칩 앞 눈 = 보이기·숨기기 (칩 나머지 클릭 = 고르기). 숨긴 칩 = 빗금. 누르기 쉽게 둘레 3px 까지 (여백은 음수 margin 으로 상쇄) */
+.cal-spaces .eye { display: flex; flex: none; margin: -3px -1px -3px -4px; padding: 3px; opacity: .6; }
+.cal-spaces .eye:hover { opacity: 1; }
+.cal-spaces .eye svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.cal-spaces label:has(input:checked) .eye-x { display: none; }
+.chip-ghost .eye { display: none; }
+/* 그달 일정이 없는 칩 (노트에만 적힘·골라 둠) = 숨길 일정이 없어 눈만 없음. 모양은 다른 칩과 같음 (DESIGN.md 「칩」) */
+.cal-tags label.no-ev { opacity: 1 !important; color: var(--text); }
 /* 멤버 칩: 스페이스 실제 멤버 = 옅은 배경, 일정에만 적힌 이름 = 점선 테두리 */
 #cal-members label.mem-real, #cal-groups label:not(.no-tag) { background: var(--bg-hover); }
 #cal-members label:not(.mem-real):not(.no-tag) { border-style: dashed; }
-#cal-groups label.drop-on, .cal-tags label.chip-sel { outline: 1px solid var(--accent); outline-offset: 1px; }
+#cal-groups label.drop-on, .cal-spaces label.chip-sel { outline: 1px solid var(--accent); outline-offset: 1px; }   /* 고른 칩 (DESIGN.md 「누르기 규칙」) */
 /* 고른 일정·놓을 일정 = 연한 강조색 덧칠 (테두리는 맨 윗줄 일정에서 잘림). inset 그림자라 글자 아래에 깔림 */
 .cal-grid .ev.drop-on, .cal-grid .ev.ev-sel { box-shadow: inset 0 0 0 100vmax color-mix(in srgb, var(--accent) 28%, transparent); }
 /* 칩 줄에 마우스 = 안 올린 칩은 옅게. 칩 사이 틈은 하던 그대로 (app.js chipHover 가 .hl·.hl-cur 를 붙임) */
@@ -955,7 +973,6 @@ body.writable .cal-grid .ev.task .ev-check { cursor: pointer; }
 .ev-tagtip .tc-card[data-k]:not([data-k=""]):hover { background: var(--bg-hover); border-radius: 4px; }
 
 /* 태그 찾기 (SPEC 「태그 찾기」, DESIGN.md 「태그 찾기」) */
-.cal-tags label.tag-note { opacity: 1 !important; border-style: dashed !important; cursor: pointer; }   /* 노트에만 적힌 태그: 필터 아님(체크 없음) */
 .cal-day.find-on { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent); }
 body.finding #note-progress, body.finding #note-tools, body.finding #note-sched,
 body.finding #note-body, body.finding #note-footer { display: none !important; }
@@ -980,6 +997,8 @@ body.finding #note-body, body.finding #note-footer { display: none !important; }
 .fl-mark { flex: none; min-width: 10px; color: var(--text-muted); text-align: center; }
 .fl-box { flex: none; width: 11px; height: 11px; margin-top: 5px; border: 1.5px solid var(--text-muted); border-radius: 3px; box-sizing: border-box; }
 .fl-task.later .fl-box { border-style: dashed; }
+.fl-task.later .fl-t { color: var(--text-muted); }
+.fl-task.later .fl-t :is(.cm-chip, .tag) { opacity: .7; }
 .fl-task.done .fl-box { background: var(--accent); border-color: var(--accent); }
 .fl-task.done .fl-t { color: var(--text-muted); text-decoration: line-through; }
 .find-list .tag { color: var(--tag-fg); }

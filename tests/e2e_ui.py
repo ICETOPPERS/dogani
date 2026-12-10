@@ -235,14 +235,14 @@ check("6 노트 null + 파일 있음 → 409", post("/note", {"date": today.isof
 check("6 일정 null + 파일 있음 → 409", (post("/sched-doc", {"content": "", "base_mtime": None}) if True else 0) in (200, 409))
 check("6 base_mtime 키 없음(예전 방식) → 덮어씀", post("/note", {"date": today.isoformat(), "content": "z\n"}) == 200)
 
-# 7. 노트 #태그·@이름 칩: 일정에 있는 것만 칩, 자동완성(Tab), 칩 뒤 Backspace = 글자로 풀기, 앞 Delete = 통째로, 달력 칩 놓기
+# 7. 노트 #태그·@이름 칩: 아는 이름·태그(일정·노트)만 칩, 자동완성(Tab), 칩 뒤 Backspace = 글자로 풀기, 앞 Delete = 통째로, 달력 칩 놓기
 with open(os.path.join(SPACE, "2026일정.md"), "w", encoding="utf-8") as fh:
     fh.write(f"{today:%y%m%d}, 통화, #A업체 @홍길동\n")
 write_file("통화 @홍길동 #A업체 @3시 #모름\n"); wait(2.5)
 reload_views(A)
 wait(1)
 CHIPS = "Array.from(document.querySelectorAll('#note-body .cm-chip')).map((c) => c.dataset.label).join(',')"
-check("7 아는 것만 칩", js(A, CHIPS) == "@홍길동,#A업체", repr(js(A, CHIPS)))
+check("7 아는 것만 칩 (노트에 쓴 태그도, 모르는 @3시 는 아님)", js(A, CHIPS) == "@홍길동,#A업체,#모름", repr(js(A, CHIPS)))
 KEY = "(k) => window.__dogani.note.editor.view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', {key: k, bubbles: true, cancelable: true}))"
 add(A, 0, " @홍"); wait(0.6)
 opts = js(A, "Array.from(document.querySelectorAll('.cm-tooltip-autocomplete li')).map((l) => l.textContent).join(',')")
@@ -264,43 +264,69 @@ js(A, "(() => { const e = window.__dogani.note.editor; e.focus(e.getDoc().indexO
 js(A, f"({KEY})('Delete')"); wait(0.5)
 check("7 칩 앞 Delete = 통째로 지움", doc(A) == "통화 @홍길동  @3시 #모름 @홍길동 \n", repr(doc(A)))
 blur(A); wait(2)
-drop = js(A, """(() => { const e = window.__dogani.note.editor, v = e.view, c = v.coordsAtPos(v.state.doc.toString().indexOf('@3시') + 1);
+drop = js(A, """(() => { const e = window.__dogani.note.editor, v = e.view, c = v.coordsAtPos(v.state.doc.toString().indexOf('@3시') + 3);
   return e.labelDrop(c.left, (c.top + c.bottom) / 2, '#A업체'); })()""")
 wait(1.5)
 f = read_file()
-check("7 달력 칩 놓기 = 낱말 뒤에 띄어 넣고 저장", drop is True and f == "통화 @홍길동  @3시 #A업체 #모름 @홍길동 \n", repr((drop, f)))
-# 칩 고르기 (DESIGN.md 10절): 같은 이름 칩이 둘이어도 누른 것만, 다시 눌러도 그대로, Ctrl+클릭 = 더하기·빼기, Esc = 모두 풂
-CLICK = "((i, ctrl) => document.querySelectorAll('#note-body .cm-chip')[i].dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true, button: 0, ctrlKey: ctrl})))"
+check("7 달력 칩 놓기 = 그 자리에 띄어 넣고 저장", drop is True and f == "통화 @홍길동  @3시 #A업체 #모름 @홍길동 \n", repr((drop, f)))
+# 칩 고르기 (DESIGN.md 10절, 달력 사이드바와 한 고르기): 같은 이름 칩은 모두 고른 모양, 다시 클릭 = 풂, Ctrl+클릭 = 더하기·빼기, Esc = 모두 풂
+# 칩 = [@홍길동, #A업체, #모름, @홍길동]
+CLICK = "((i, ctrl) => { const c = document.querySelectorAll('#note-body .cm-chip')[i]; for (const t of ['mousedown', 'mouseup']) c.dispatchEvent(new MouseEvent(t, {bubbles: true, cancelable: true, button: 0, ctrlKey: ctrl})); })"
 ON = "Array.from(document.querySelectorAll('#note-body .cm-chip')).map((c) => c.classList.contains('chip-on') ? 1 : 0).join('')"
 js(A, f"{CLICK}(0, false)"); wait(0.3)
-check("7 칩 클릭 = 누른 칩 하나만 표시", js(A, ON) == "100", repr(js(A, ON)))
-js(A, f"{CLICK}(0, false)"); wait(0.3)
-check("7 같은 칩 다시 클릭 = 그대로", js(A, ON) == "100", repr(js(A, ON)))
-js(A, f"{CLICK}(2, true)"); js(A, f"{CLICK}(1, true)"); wait(0.3)
-check("7 Ctrl+클릭 = 누적", js(A, ON) == "111", repr(js(A, ON)))
-js(A, f"{CLICK}(1, true)"); wait(0.3)
-check("7 Ctrl+클릭 = 빼기", js(A, ON) == "101", repr(js(A, ON)))
+check("7 칩 클릭 = 그 이름 칩 모두 고른 모양", js(A, ON) == "1001", repr(js(A, ON)))
+js(A, f"{CLICK}(3, false)"); wait(0.3)
+check("7 고른 칩 다시 클릭 = 풂", js(A, ON) == "0000", repr(js(A, ON)))
+js(A, f"{CLICK}(0, false)"); js(A, f"{CLICK}(2, true)"); wait(0.3)
+check("7 Ctrl+클릭 = 누적", js(A, ON) == "1011", repr(js(A, ON)))
+js(A, f"{CLICK}(2, true)"); wait(0.3)
+check("7 Ctrl+클릭 = 빼기", js(A, ON) == "1001", repr(js(A, ON)))
+js(A, f"{CLICK}(1, false)"); wait(0.3)
+check("7 다른 칩 클릭 = 그것만", js(A, ON) == "0100", repr(js(A, ON)))
 js(A, "document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))"); wait(0.3)
-check("7 Esc = 모두 풂", js(A, ON) == "000", repr(js(A, ON)))
-# 달력 창: 편집기에서 고른 칩 강조 → 풀면 옅게 남지 않음
+check("7 Esc = 모두 풂", js(A, ON) == "0000", repr(js(A, ON)))
+# 칩 끌기: i번째 칩을 글자 word 의 off 번째 자리로 끌어 놓음 (Ctrl = 복사). 옮기면 앞 띄어쓰기도 같이 빠짐.
+# 돌려줌 = 끄는 중(놓기 전) [끼워 그린 칩 수, 문서가 그대로인지]
+DRAG = """((i, ctrl, word, off) => { const v = window.__dogani.note.editor.view, el = document.querySelectorAll('#note-body .cm-chip')[i], r = el.getBoundingClientRect();
+  const c = v.coordsAtPos(v.state.doc.toString().indexOf(word) + off), x = c.left + 1, y = (c.top + c.bottom) / 2, d0 = v.state.doc.toString();
+  const ev = (t, to, X, Y) => to.dispatchEvent(new MouseEvent(t, {bubbles: true, cancelable: true, button: 0, ctrlKey: ctrl, clientX: X, clientY: Y}));
+  ev('mousedown', el, r.left + 2, r.top + 2); ev('mousemove', document, x, y);
+  const pv = JSON.stringify([document.querySelectorAll('#note-body .cm-chip-drop .cm-chip').length, v.state.doc.toString() === d0]);
+  ev('mouseup', document, x, y); return pv; })"""
+pv = js(A, f"({DRAG})(1, false, '통화', 2)"); wait(0.3)
+check("7 칩 끄는 중 = 글자 사이에 끼워 그림 (문서는 놓을 때만)", pv == "[1,true]", repr(pv))
+moved = doc(A)
+js(A, f"({DRAG})(0, false, '@3시', 3)"); wait(0.3)
+back = doc(A)
+check("7 노트 칩 끌기 = 옮기기 (앞 띄어쓰기도)", moved == "통화 #A업체 @홍길동  @3시 #모름 @홍길동 \n" and back == "통화 @홍길동  @3시 #A업체 #모름 @홍길동 \n",
+      repr((moved, back)))
+js(A, f"({DRAG})(0, true, '@3시', 2)"); wait(0.3)
+copied = doc(A)
+js(A, "window.__dogani.note.editor.view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', {key: 'z', ctrlKey: true, bubbles: true, cancelable: true}))"); wait(0.3)
+check("7 Ctrl+끌기 = 복사 (낱말 가운데도 그 자리), Ctrl+Z = 되돌림", copied == "통화 @홍길동  @3 @홍길동 시 #A업체 #모름 @홍길동 \n" and doc(A) == back, repr((copied, doc(A))))
+js(A, "document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))"); wait(1.5)
+# 달력 창: 할일 창에서 고른 칩(브리지 setPicks) 강조 → 풀면 옅게 남지 않음
 C = QWebEngineView(); C.setPage(TPage("C")); C.resize(900, 700)
 C.load(QUrl(f"dogani://ui/index.html?mode=cal&server=127.0.0.1:{PORT}&prefix=/api/s/{host.space_id}")); C.show()
 wait(3)
 FADE = "(() => { const g = document.getElementById('cal-grid'); return JSON.stringify([g.classList.contains('sp-hover'), g.querySelectorAll('.ev.sp-on').length]); })()"
-js(C, "App.focusLabel('@홍길동 #없음')"); wait(0.3)
+js(C, "App.setPicks(JSON.stringify([{field: 'members', name: '홍길동'}, {field: 'tags', name: '없음'}]))"); wait(0.3)
 on = js(C, FADE)
-js(C, "App.focusLabel('')"); wait(0.3)
+ghost = js(C, "document.querySelectorAll('#cal-tags label.no-ev.chip-sel[data-ntag=\"없음\"]').length")
+js(C, "App.setPicks('[]')"); wait(0.3)
 off = js(C, FADE)
+check("7 달력: 그달에 없는 고른 칩도 눈 없는 칩으로 보임 → 풀면 사라짐", ghost == 1 and
+      js(C, "document.querySelectorAll('#cal-tags label[data-ntag=\"없음\"]').length") == 0, repr(ghost))
 check("7 달력: 고른 칩 일정 강조 → 풀면 옅게 안 남음", on == "[true,1]" and off == "[false,0]", repr((on, off)))
 
 # 8. 키보드로 칩 고치기: 칩 바로 앞 = 테두리, 한 번 더 → = 글자로 풀려 안으로
 A.activateWindow(); A.setFocus()
 js(A, "(() => { const e = window.__dogani.note.editor; e.focus(e.getDoc().indexOf('#A업체')); })()"); wait(0.3)
 CUR = "Array.from(document.querySelectorAll('#note-body .cm-chip')).map((c) => c.classList.contains('chip-cur') ? 1 : 0).join('')"
-check("8 칩 바로 앞 = 테두리", js(A, CUR) == "010", repr(js(A, CUR)))
+check("8 칩 바로 앞 = 테두리", js(A, CUR) == "0100", repr(js(A, CUR)))
 js(A, f"({KEY})('ArrowRight')"); wait(0.3)
 pos = js(A, "window.__dogani.note.editor.view.state.selection.main.head - window.__dogani.note.editor.getDoc().indexOf('#A업체')")
-check("8 한 번 더 → = 칩 안으로 (글자로 풀림)", pos == 1 and js(A, CHIPS) == "@홍길동,@홍길동", repr((pos, js(A, CHIPS))))
+check("8 한 번 더 → = 칩 안으로 (글자로 풀림)", pos == 1 and js(A, CHIPS) == "@홍길동,#모름,@홍길동", repr((pos, js(A, CHIPS))))
 
 # 9. 한글 조합 중 목록: 조합 중인 글자("ㅎ"·"홍ㄱ")도 맞는 이름을 보임 (입력기 이벤트로 흉내)
 js(A, "(() => { const e = window.__dogani.note.editor; e.focus(e.getDoc().indexOf(' \\n') + 1); })()"); wait(0.3)
@@ -317,24 +343,36 @@ got = [ime("ㅎ"), ime("호"), ime("ㄱ", "홍")]
 check("9 조합 중에도 목록 유지 (ㅎ·호·홍ㄱ)", all((g or "").startswith("홍길동") for g in got), repr(got))
 ime("", "ㄱ"); js(A, f"({KEY})('Escape')")
 
-# 10. 태그 찾기: 노트에만 적힌 태그 = 점선 칩, 일정 태그 칩 더블클릭 = 찾은 날짜 표시, Esc = 지움.
-#     할일 창 모아 보기(브리지가 없어 데이터를 직접 넘김): 태그 표시, 덩어리 클릭 = 찾기 끝 + 노트로
+# 10. 태그 찾기: 그달 일정엔 없고 노트에만 적힌 태그 = 눈 없는 칩, 태그 칩 클릭·Ctrl+클릭 = 고르기 + 찾은 날짜 표시, 눈 = 숨기기만, Esc = 지움.
+#     할일 창 모아 보기(브리지가 없어 데이터를 직접 넘김): 노트와 같은 칩, 칩 Ctrl+클릭 = 고르기(노트로 안 감), 덩어리 클릭 = 찾기 끝 + 노트로
 C.reload(); wait(3)
-check("10 노트에만 적힌 태그 = 점선 칩", js(C, "document.querySelectorAll('#cal-tags label.tag-note[data-ntag=\"모름\"]').length") == 1,
+check("10 노트에만 적힌 태그 = 눈 없는 칩", js(C, "document.querySelectorAll('#cal-tags label.no-ev[data-ntag=\"모름\"]:not(:has(.eye))').length") == 1,
       repr(js(C, "document.getElementById('cal-tags').innerHTML")))
-js(C, "document.querySelector('#cal-tags input[data-tag=\"A업체\"]').closest('label').dispatchEvent(new MouseEvent('dblclick', {bubbles: true}))")
+CLICK = "(sel, ctrl) => document.querySelector(sel).dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, ctrlKey: ctrl}))"
+SELS = "Array.from(document.querySelectorAll('#cal-tags label.chip-sel')).map((l) => l.textContent).join(',')"
+js(C, f"({CLICK})('#cal-tags label:has(input[data-tag=\"A업체\"]) .chip-t', false)")
+js(C, f"({CLICK})('#cal-tags label.no-ev[data-ntag=\"모름\"] .chip-t', true)")
 wait(1)
 FOUND = "Array.from(document.querySelectorAll('#cal-grid .cal-day.find-on')).map((c) => c.dataset.date).join(',')"
-found = js(C, FOUND)
+found, sels = js(C, FOUND), js(C, SELS)
+# 눈 = 보이기·숨기기만 (고른 칩·찾기는 그대로)
+js(C, f"({CLICK})('#cal-tags label:has(input[data-tag=\"A업체\"]) .eye', false)"); wait(0.3)
+eye = js(C, "JSON.stringify([document.querySelector('#cal-tags input[data-tag=\"A업체\"]').checked, document.querySelectorAll('#cal-tags label.chip-sel').length])")
+js(C, f"({CLICK})('#cal-tags label:has(input[data-tag=\"A업체\"]) .eye', false)"); wait(0.3)
 js(C, "document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}))"); wait(0.3)
-check("10 더블클릭 = 찾은 날짜 표시, Esc = 지움", found == today.isoformat() and js(C, FOUND) == "", repr((found, js(C, FOUND))))
+check("10 클릭·Ctrl+클릭 = 고르기 + 찾은 날짜 표시, 눈 = 숨기기만, Esc = 지움",
+      found == today.isoformat() and sels == "A업체,모름" and eye == "[false,2]" and js(C, FOUND) == "" and js(C, SELS) == "",
+      repr((found, sels, eye, js(C, FOUND), js(C, SELS))))
 line0 = doc(A).split("\n")[0]
 js(A, f"App.showFind({{tag: '#A업체', space: 'test', blocks: [{{date: '{today.isoformat()}', line: 0, end: 0, head: false, text: {json.dumps(line0)}}}]}})")
 wait(0.3)
-view = js(A, "JSON.stringify([document.body.classList.contains('finding'), document.getElementById('note-body').offsetHeight, document.querySelectorAll('#find-list .find-tag').length])")
+view = js(A, "JSON.stringify([document.body.classList.contains('finding'), document.getElementById('note-body').offsetHeight, Array.from(document.querySelectorAll('#find-list .cm-chip')).map((c) => c.dataset.label).join(' ')])")
+js(A, "document.querySelector('#find-list .cm-chip[data-label=\"@홍길동\"]').dispatchEvent(new MouseEvent('click', {bubbles: true, ctrlKey: true}))"); wait(0.3)
+picked = js(A, "JSON.stringify([document.body.classList.contains('finding'), document.querySelectorAll('#find-list .cm-chip.chip-on').length])")
+check("10 모아 보기 칩 Ctrl+클릭 = 고르기 (같은 이름 모두, 노트로 안 감)", picked == "[true,2]", repr(picked))
 js(A, "document.querySelector('#find-list .find-item').click()"); wait(1)
 back = js(A, "JSON.stringify([document.body.classList.contains('finding'), document.getElementById('note-body').offsetHeight > 0])")
-check("10 모아 보기 → 덩어리 클릭 = 노트로", view == "[true,0,1]" and back == "[false,true]", repr((view, back)))
+check("10 모아 보기 → 덩어리 클릭 = 노트로", view == '[true,0,"@홍길동 #A업체 #모름 @홍길동"]' and back == "[false,true]", repr((view, back)))
 
 stop_server()
 ok = sum(1 for _, o in results if o)

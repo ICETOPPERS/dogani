@@ -163,7 +163,8 @@ const OBS_INLINE = [
 ];
 
 // ------------------------------------------------------------ #태그·@이름 칩
-// 앱이 opts.labels = { re, chipOf(토큰), options(기호, 찾는 글자), onClick(토큰) } 로 줌 (app.js noteLabels).
+// 앱이 opts.labels = { re, chipOf(토큰), options(기호, 찾는 글자), onClick(토큰, ctrl), picked(토큰) } 로 줌 (app.js noteLabels).
+// 고른 칩은 앱이 정함 (달력 사이드바·모아 보기와 한 고르기): 같은 토큰 칩은 모두 고른 모양
 // 아는 태그·이름만 칩(한 덩어리): 화살표로 칩 바로 앞·뒤에 오면 칩에 테두리, 한 번 더 누르면 글자로 풀려 안으로 들어감(키보드로 고치기),
 // 앞에서 Del = 통째로 지움, 뒤에서 Backspace = 글자로 풀고 목록을 다시 띄움, 클릭 = 고르기(달력 강조, 커서는 안 들어감). 모르는 #태그는 글자 색만, 모르는 @글자는 그냥 글자.
 // 치는 중(마지막 입력이 그 끝에서 일어남)에는 글자 그대로 → 한글 조합이 끊기지 않고, 커서가 떠나면 칩이 됨
@@ -181,7 +182,7 @@ const typingField = StateField.define({
   },
 });
 const setPin = StateEffect.define();
-/** 고른 칩 자리들 (달력이 그 일정을 강조 중). 같은 이름 칩이 여럿이어도 누른 것만 표시, 글자가 바뀌면 따라감 */
+/** 이 노트에서 누른 칩 자리들 = 고른 칩을 끌 때 같이 옮길 것 (고른 모양은 토큰 기준 opts.labels.picked). 글자가 바뀌면 따라감 */
 const pinField = StateField.define({
   create: () => [],
   update(v, tr) {
@@ -189,10 +190,26 @@ const pinField = StateField.define({
     return !v.length || !tr.docChanged ? v : v.map((p) => tr.changes.mapPos(p, 1));
   },
 });
-/** 고른 칩들의 토큰 ("#태그 @이름", 공백 구분. 지워진 칩은 뺌) */
-function pinTokens(view) {
-  const p = view.plugin(livePreview), pins = view.state.field(pinField);
-  return (p ? p.chips : []).filter(([f]) => pins.includes(f)).map(([f, t]) => view.state.sliceDoc(f, t)).join(" ");
+const setDragPreview = StateEffect.define();
+/** 칩을 끄는 동안의 미리 보기 장식 (원래 칩 감추기 + 놓일 자리에 끼운 칩). 문서가 바뀌면 걷음. 칩 그림보다 앞서야 감춰짐 */
+const dragPreviewField = StateField.define({
+  create: () => Decoration.none,
+  update(v, tr) {
+    for (const e of tr.effects) if (e.is(setDragPreview)) return e.value;
+    return tr.docChanged ? Decoration.none : v;
+  },
+  provide: (f) => Prec.highest(EditorView.decorations.from(f)),
+});
+/** 놓일 자리에 끼워 그리는 칩들. parts = 글자(띄어쓰기) 또는 Chip */
+class DropChips extends WidgetType {
+  constructor(parts) { super(); this.parts = parts; this.key = parts.map((p) => (typeof p === "string" ? p : p.token + (p.on ? "*" : ""))).join("\u0000"); }
+  eq(o) { return o.key === this.key; }
+  toDOM() {
+    const s = document.createElement("span");
+    s.className = "cm-chip-drop";
+    for (const p of this.parts) s.append(typeof p === "string" ? p : p.toDOM());
+    return s;
+  }
 }
 class Chip extends WidgetType {
   /** c = chipOf 결과 { text, cls, color, icon(svg 글자) }, on = 고른 칩, cur = 커서가 바로 앞·뒤 (한 번 더 화살표 = 안으로) */
@@ -229,7 +246,8 @@ function buildLabels(state, l, skip, decos, atomic, chips) {
     if (inRanges(skip, f, t, false)) continue;
     const c = lab && lab.chipOf(m[2]);
     if (c && !chipEditing(state, f, t)) {
-      decos.push(Decoration.replace({ widget: new Chip(c, m[2], pins.includes(f), near === f || near === t) }).range(f, t));
+      const on = lab.picked ? lab.picked(m[2]) : pins.includes(f);
+      decos.push(Decoration.replace({ widget: new Chip(c, m[2], on, near === f || near === t) }).range(f, t));
       atomic.push([f, t]);
       chips.push([f, t]);
     } else if (m[2][0] === "#") {
@@ -279,12 +297,11 @@ function labelSource(ctx) {
     })),
   };
 }
-/** 칩을 끌어 놓을 자리: 낱말 가운데면 그 낱말 뒤, 할일 줄 날짜(🛫📅✅)·블록 id 뒤면 그 앞 */
+/** 칩을 끌어 놓을 자리: 마우스가 가리킨 글자 사이 그대로 (낱말 가운데여도. 앞뒤는 dropInsert 가 띄움), 할일 줄 날짜(🛫📅✅)·블록 id 뒤면 그 앞 */
 function labelDropPos(doc, pos) {
   const l = doc.lineAt(pos);
   const tail = l.text.search(/\s*(?:\u{1F6EB}|\u{1F4C5}|✅|\^[\w-]+\s*$)/u);
   if (tail >= 0 && pos > l.from + tail) return l.from + tail;
-  while (pos < l.to && pos > l.from && !/\s/.test(doc.sliceString(pos - 1, pos)) && !/\s/.test(doc.sliceString(pos, pos + 1))) pos++;
   return pos;
 }
 
@@ -432,6 +449,7 @@ function build(view) {
             const end = markNode.to + later[0].length;
             decos.push(line("cm-task is-later").range(l.from));
             if (!touched(markNode.from, end)) decos.push(Decoration.replace({ widget: new Checkbox(false, true) }).range(markNode.from, end));
+            if (end < l.to) decos.push(mark("cm-later-text").range(end, l.to));   // 오늘 할일보다 한 단계 옅게
           } else if (markNode && tm) {
             const checked = doc.sliceString(tm.from + 1, tm.to - 1) !== " ";
             const end = doc.sliceString(tm.to, tm.to + 1) === " " ? tm.to + 1 : tm.to;
@@ -1148,7 +1166,7 @@ function create(parent, opts) {
     ind.of(indentUnit.of(detectIndent(text))),
     EditorState.tabSize.of(4),
     labelsFacet.of(opts.labels || null),
-    typingField, pinField,
+    typingField, pinField, dragPreviewField,
     // #·@ 자동완성: 목록이 떠 있으면 Tab·Enter = 고르기 (아래 Enter·Tab 보다 먼저), 칩 뒤 Backspace = 글자로 풀기
     opts.labels ? [
       Prec.highest(keymap.of([{ key: "Tab", run: acceptCompletion }, { key: "Backspace", run: chipBackspace },
@@ -1175,17 +1193,11 @@ function create(parent, opts) {
     }),
     EditorView.domEventHandlers({
       mousedown(e, view) {
-        // 칩 고르기 (DESIGN.md 「누르기 규칙」): 클릭 = 그것만, Ctrl+클릭 = 더하기·빼기, 다른 곳 클릭·Esc = 모두 풂.
-        // 커서는 안 옮기고 고른 칩들을 앱에 알림 (달력 강조)
-        const chip = e.target.closest(".cm-chip"), pins = view.state.field(pinField);
-        if (chip && e.button === 0) {
-          const at = view.posAtDOM(chip);
-          const next = !e.ctrlKey ? [at] : pins.includes(at) ? pins.filter((p) => p !== at) : [...pins, at];
-          view.dispatch({ effects: setPin.of(next) });
-          if (opts.labels) opts.labels.onClick(pinTokens(view) || null);
-        } else if (pins.length) {
-          unpin();
-        }
+        // 칩 고르기 (DESIGN.md 「누르기 규칙」): 클릭 = 그것만, 고른 칩 다시 클릭 = 풂, Ctrl+클릭 = 더하기·빼기, 다른 곳 클릭·Esc = 모두 풂.
+        // 커서는 안 옮기고 앱에 알림 (규칙·달력 강조·태그 찾기는 앱이). 끌기일 수 있어 떼고 나서 정함
+        const chip = e.target.closest(".cm-chip");
+        if (chip && e.button === 0) chipDown(e, view.posAtDOM(chip));
+        else unpin();
         if (chip) {
           e.preventDefault();
           return true;
@@ -1209,12 +1221,25 @@ function create(parent, opts) {
   ];
 
   let readOnly = !!opts.readOnly;
-  /** 누른 칩 풀기 (달력 강조도) */
+  /** 고른 칩 모두 풀기 (앱에도: 고른 것이 없으면 앱이 그냥 넘어감) */
   const unpin = () => {
-    if (!view.state.field(pinField).length) return;
-    view.dispatch({ effects: setPin.of([]) });
+    if (view.state.field(pinField).length) view.dispatch({ effects: setPin.of([]) });
     if (opts.labels) opts.labels.onClick(null);
   };
+  /** 누른 자리 중 아직 고른 칩인 것 (다른 창에서 풀었으면 빠짐) */
+  function livePins() {
+    const p = view.plugin(livePreview), lab = opts.labels, pins = view.state.field(pinField);
+    return (p ? p.chips : []).filter(([f, t]) => pins.includes(f) && (!lab || !lab.picked || lab.picked(view.state.sliceDoc(f, t)))).map(([f]) => f);
+  }
+  /** at 의 칩을 클릭: 앱이 고르기 규칙대로 바꾸고 다시 그림 → 끌 때 같이 옮길 자리도 맞춤 */
+  function pickChip(at, ctrl) {
+    const p = view.plugin(livePreview), c = p && p.chips.find(([f]) => f === at);
+    if (!c || !opts.labels) return;
+    const tok = view.state.sliceDoc(c[0], c[1]);
+    opts.labels.onClick(tok, ctrl);
+    const on = opts.labels.picked ? opts.labels.picked(tok) : true, rest = livePins().filter((x) => x !== at);
+    view.dispatch({ effects: setPin.of(on ? (ctrl ? [...rest, at] : [at]) : rest) });
+  }
   const view = new EditorView({ parent, state: EditorState.create({ doc: opts.doc || "", extensions: extensions(opts.doc || "", readOnly) }) });
   // 글자 크기(Ctrl+휠, --fz)만 바뀌면 편집기 크기는 그대로라 CodeMirror 가 줄 높이를 다시 안 잼 → 옛 높이로 강조·클릭 위치가 어긋남
   const remeasure = () => { if (!view.dom.isConnected) return; view.viewState.mustMeasureContent = "refresh"; view.requestMeasure(); };  // 글꼴 로드 때 CodeMirror 가 쓰는 방식 그대로
@@ -1224,6 +1249,141 @@ function create(parent, opts) {
   dropCaret.className = "cm-chip-caret";
   dropCaret.hidden = true;
   view.scrollDOM.appendChild(dropCaret);
+  /** 놓일 자리 pos 에 세로 막대 (null = 지움) */
+  const caretAt = (pos) => {
+    const c = pos == null ? null : view.coordsAtPos(pos);
+    dropCaret.hidden = !c;
+    if (!c) return;
+    const r = view.scrollDOM.getBoundingClientRect();
+    dropCaret.style.left = c.left - r.left + view.scrollDOM.scrollLeft + "px";
+    dropCaret.style.top = c.top - r.top + view.scrollDOM.scrollTop + "px";
+    dropCaret.style.height = c.bottom - c.top + "px";
+  };
+  /** 자리 pos 에 text 를 앞뒤 띄어 넣는 변경 (앞뒤 글자는 바꾸기 전 문서 기준) */
+  const dropInsert = (doc, pos, text) => {
+    const l = doc.lineAt(pos);
+    const before = pos > l.from && !/\s/.test(doc.sliceString(pos - 1, pos)) ? " " : "";
+    const after = pos < l.to && !/\s/.test(doc.sliceString(pos, pos + 1)) ? " " : "";
+    return { from: pos, insert: before + text + after, lead: before.length };
+  };
+
+  // ---- 노트 칩 끌어 옮기기 (DESIGN.md 「누르기 규칙」): 끌기 = 옮기기, Ctrl+끌기 = 복사, 고른 칩을 끌면 고른 칩 모두.
+  // HTML5 drag 대신 마우스 이벤트 (크롬 커서·반투명 그림이 안 뜨고, 끄는 동안 휠 스크롤도 그대로 됨)
+  let chipDrag = null;
+  function chipDown(e, at) {
+    // 고르기는 떼고 나서 (태그를 고르면 모아 보기로 바뀌어 끌 수 없음). 안 고른 칩을 끌면 그것만 옮김
+    chipDrag = { x: e.clientX, y: e.clientY, at, copy: e.ctrlKey, group: livePins().includes(at), on: false };
+    document.addEventListener("mousemove", chipMove, true);
+    document.addEventListener("mouseup", chipUp, true);
+    document.addEventListener("keydown", chipKey, true);
+  }
+  /** 끌 칩 범위들: 누른 칩이 고른 칩이면 고른 칩 모두, 아니면 그것만 (문서 순서) */
+  function chipItems(at) {
+    const p = view.plugin(livePreview), pins = livePins();
+    const chips = p ? p.chips : [];
+    const pick = pins.includes(at) ? chips.filter(([f]) => pins.includes(f)) : chips.filter(([f]) => f === at);
+    return pick.sort((a, b) => a[0] - b[0]);
+  }
+  /** 옮길 때 지울 범위: 칩 + 앞 띄어쓰기 하나(줄 처음이면 뒤 하나). 붙은 것은 합치고, 줄 처음에 남는 띄어쓰기도 지움 */
+  function chipCuts(doc, items) {
+    const sp = (a) => /[ \t]/.test(doc.sliceString(a, a + 1));
+    const cuts = [];
+    for (const [f, t] of items) {
+      const l = doc.lineAt(f);
+      const r = f > l.from && sp(f - 1) ? [f - 1, t] : t < l.to && sp(t) ? [f, t + 1] : [f, t];
+      const last = cuts[cuts.length - 1];
+      if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]); else cuts.push(r);
+    }
+    for (const c of cuts) {
+      const l = doc.lineAt(c[0]);
+      if (c[0] === l.from && c[1] < l.to && sp(c[1])) c[1]++;
+    }
+    return cuts;
+  }
+  /** 마우스 x,y 에 놓일 자리 (편집기 밖 = null). 옮기는 칩 제자리(지울 범위 안)면 그 범위 처음 + same */
+  function chipDropPos(d, x, y) {
+    const r = view.scrollDOM.getBoundingClientRect();
+    if (x < r.left || x > r.right || y < r.top || y > r.bottom) return null;
+    const raw = view.posAtCoords({ x, y }, false);
+    if (raw == null) return null;
+    const pos = labelDropPos(view.state.doc, raw);
+    if (d.copy) return d.items.some(([f, t]) => pos > f && pos < t) ? null : { pos };
+    const cut = d.cuts.find(([a, b]) => pos >= a && pos <= b);
+    return cut ? { pos: cut[0], same: true } : { pos };
+  }
+  /**
+   * 끄는 동안 미리 보기: 문서는 그대로 두고 장식으로만 원래 칩(지울 범위)을 감추고 놓일 자리에 칩을 끼워 그림
+   * → 글자가 비켜나며 그 자리에 들어간 것처럼 보임. 감춘 범위·끼운 칩은 위치 0 짜리라 posAtCoords 가 흔들리지 않음
+   */
+  function chipPreview(d) {
+    const decos = [], at = d.drop;
+    if (!d.copy) for (const [a, b] of d.cuts) decos.push(Decoration.replace({}).range(a, b));
+    if (at) {
+      const lab = view.state.facet(labelsFacet), doc = view.state.doc;
+      const ins = dropInsert(doc, at.pos, d.toks.join(" "));
+      const parts = [ins.insert.slice(0, ins.lead)];
+      d.toks.forEach((t, i) => {
+        if (i) parts.push(" ");
+        const c = lab && lab.chipOf(t);
+        parts.push(c ? new Chip(c, t, !d.copy, false) : t);
+      });
+      parts.push(ins.insert.slice(ins.lead + d.toks.join(" ").length));
+      decos.push(Decoration.widget({ widget: new DropChips(parts), side: 1 }).range(at.pos));
+    }
+    view.dispatch({ effects: setDragPreview.of(Decoration.set(decos, true)) });
+  }
+  function chipMove(e) {
+    const d = chipDrag;
+    if (!d.on) {
+      if (readOnly || Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) < 5) return;
+      d.items = chipItems(d.at);
+      if (!d.items.length) return chipEnd();
+      d.on = true;
+      d.cuts = chipCuts(view.state.doc, d.items);
+      d.toks = d.items.map(([f, t]) => view.state.sliceDoc(f, t));
+      document.body.classList.add("cal-grabbing");
+    }
+    e.preventDefault();
+    const drop = chipDropPos(d, e.clientX, e.clientY);
+    if (d.drop === undefined || (drop && drop.pos) !== (d.drop && d.drop.pos)) {
+      d.drop = drop;
+      chipPreview(d);
+    }
+  }
+  function chipUp(e) {
+    const d = chipDrag;
+    chipEnd();
+    if (!d.on) {
+      // 끌지 않음 = 클릭 (Ctrl = 더하기·빼기)
+      pickChip(d.at, d.copy);
+      return;
+    }
+    // 놓는 자리 = 마지막으로 미리 보인 자리 (미리 보기를 걷으면 글자가 돌아와 좌표로 다시 찾으면 어긋남)
+    if (!d.drop || d.drop.same || readOnly) return;
+    const doc = view.state.doc, toks = d.toks, pos = d.drop.pos;
+    const ins = dropInsert(doc, pos, toks.join(" "));
+    const cs = view.state.changes([...(d.copy ? [] : d.cuts.map(([a, b]) => ({ from: a, to: b }))), ins]);
+    // 고른 칩들을 옮겼으면 새 자리에서도 같이 끌 수 있게 (고른 모양은 토큰 기준이라 그대로)
+    let at = cs.mapPos(pos, -1) + ins.lead;
+    const pins = toks.map((t) => { const p = at; at += t.length + 1; return p; });
+    view.dispatch({ changes: cs, effects: [setTyping.of(-1), ...(d.copy || !d.group ? [] : [setPin.of(pins)])], userEvent: d.copy ? "input.drop" : "move.drop" });
+  }
+  function chipKey(e) {
+    if (e.key !== "Escape" || !chipDrag || !chipDrag.on) return;
+    e.preventDefault();
+    e.stopPropagation();
+    chipEnd();
+  }
+  function chipEnd() {
+    const d = chipDrag;
+    chipDrag = null;
+    document.removeEventListener("mousemove", chipMove, true);
+    document.removeEventListener("mouseup", chipUp, true);
+    document.removeEventListener("keydown", chipKey, true);
+    if (!d || !d.on) return;
+    document.body.classList.remove("cal-grabbing");
+    if (view.state.field(dragPreviewField).size) view.dispatch({ effects: setDragPreview.of(Decoration.none) });
+  }
 
   return {
     view,
@@ -1231,7 +1391,6 @@ function create(parent, opts) {
     /** 문서 통째로 교체 (날짜 이동·외부 변경). 실행 취소 기록도 새로 */
     setDoc(text, keepScroll) {
       const top = view.scrollDOM.scrollTop;
-      unpin();   // 다른 노트 = 고른 칩이 없어짐 → 달력 강조도 풂
       view.setState(EditorState.create({ doc: text, extensions: extensions(text, readOnly) }));
       view.scrollDOM.scrollTop = keepScroll ? top : 0;
     },
@@ -1281,13 +1440,7 @@ function create(parent, opts) {
     /** 달력 칩을 끌어 오는 중: 창 안 좌표 x,y 에 놓일 자리를 세로 막대로 표시. x == null 이면 지움 */
     labelDragOver(x, y) {
       const pos = readOnly || x == null ? null : view.posAtCoords({ x, y }, false);
-      const c = pos == null ? null : view.coordsAtPos(labelDropPos(view.state.doc, pos));
-      dropCaret.hidden = !c;
-      if (!c) return;
-      const r = view.scrollDOM.getBoundingClientRect();
-      dropCaret.style.left = c.left - r.left + view.scrollDOM.scrollLeft + "px";
-      dropCaret.style.top = c.top - r.top + view.scrollDOM.scrollTop + "px";
-      dropCaret.style.height = c.bottom - c.top + "px";
+      caretAt(pos == null ? null : labelDropPos(view.state.doc, pos));
     },
     /** 달력 칩을 놓음: 그 자리에 text("#태그 @이름") 를 앞뒤 띄어 넣음. 넣었으면 true */
     labelDrop(x, y, text) {
@@ -1295,11 +1448,8 @@ function create(parent, opts) {
       if (readOnly || !text) return false;
       const raw = view.posAtCoords({ x, y }, false);
       if (raw == null) return false;
-      const doc = view.state.doc, pos = labelDropPos(doc, raw), l = doc.lineAt(pos);
-      const before = pos > l.from && !/\s/.test(doc.sliceString(pos - 1, pos)) ? " " : "";
-      const after = pos < l.to && !/\s/.test(doc.sliceString(pos, pos + 1)) ? " " : "";
-      const ins = before + text + after;
-      view.dispatch({ changes: { from: pos, insert: ins }, selection: { anchor: pos + ins.length }, userEvent: "input.drop" });
+      const pos = labelDropPos(view.state.doc, raw), ins = dropInsert(view.state.doc, pos, text);
+      view.dispatch({ changes: { from: pos, insert: ins.insert }, selection: { anchor: pos + ins.insert.length }, userEvent: "input.drop" });
       return true;
     },
   };

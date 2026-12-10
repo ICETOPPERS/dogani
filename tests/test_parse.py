@@ -84,6 +84,10 @@ class ParseLineTest(unittest.TestCase):
         self.assertEqual(P("261120, 점검, , , ")["place"], "")
         self.assertEqual(P("261120 10:00~10:30?, 언젠가")["time"], "10:00-10:30")
 
+    def test_tag_rule(self):
+        """태그 칸도 노트 태그 규칙 (글자·숫자·_·-·/, 숫자만 아님): 낱말 앞부분까지만, 맞는 게 없으면 태그 아님"""
+        self.assertEqual(P("261210, 과제, #R&D #A업체. #123 #가/나 #a_1-2 # @홍길동")["tags"], ["R", "A업체", "가/나", "a_1-2"])
+
     def test_member_id_and_author(self):
         ev = P("261120, 면담, @홍길동~1a2b3c4d @김 ~deadbeef>0badf00d")
         self.assertEqual(ev["members"], ["홍길동", "김"])
@@ -216,7 +220,7 @@ class NoteTest(unittest.TestCase):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp)
         for name, body in (("261201.md", "## 일 #A업체\r\n- 했음\r\n"), ("261203.md", "- 전화 #A업체\n- 다른\n"),
-                           ("261202.md", "#B 만\n")):
+                           ("261202.md", "#B 만 @홍길동\n")):
             with open(os.path.join(tmp, name), "w", encoding="utf-8", newline="") as f:
                 f.write(body)
         store = server.NoteStore()
@@ -226,7 +230,7 @@ class NoteTest(unittest.TestCase):
             {"date": "2026-12-03", "line": 0, "end": 0, "head": False, "text": "- 전화 #A업체"},
             {"date": "2026-12-01", "line": 0, "end": 1, "head": True, "text": "## 일 #A업체\n- 했음"},
         ])
-        self.assertEqual(store.month(2026, 12)["2026-12-02"], {"done": 0, "total": 0, "tags": ["#B"]})
+        self.assertEqual(store.month(2026, 12)["2026-12-02"], {"done": 0, "total": 0, "tags": ["#B"], "members": ["@홍길동"]})
 
     def test_dated_tasks(self):
         text = ("- [ ] **보고** [[링크]] 🛫 2026-11-25 📅 2026-11-20\n"   # 거꾸로 = 바꿈

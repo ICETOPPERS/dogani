@@ -162,6 +162,85 @@ class UnsavedTest(TempHome):
         self.assertEqual(dogani.load_unsaved(), {"k": {"at": 1}})
 
 
+class OpenLaterTest(TempHome):
+    """네트워크 폴더 스페이스는 켤 때 건너뛰고 뒤에서 엶 (꺼진 서버면 폴더 확인 한 번에 20초 넘게 멈춤)"""
+
+    def test_network_dir(self):
+        self.assertTrue(dogani.is_network_dir("\\\\server\\share\\notes"))
+        self.assertTrue(dogani.is_network_dir("//server/share"))
+        self.assertFalse(dogani.is_network_dir(self.tmp))   # 임시 폴더 = 내 디스크
+        self.assertFalse(dogani.is_network_dir(""))
+        with mock.patch.object(dogani.ctypes.windll.kernel32, "GetDriveTypeW", return_value=dogani.DRIVE_REMOTE):
+            self.assertTrue(dogani.is_network_dir("Z:\\notes"))   # 네트워크 드라이브
+
+    def fake_app(self, entries):
+        """open_later 가 쓰는 것만 갖춘 앱. run_bg 는 바로 실행하되 done 은 따로 모아 나중에 부름 (그사이 상황 바꾸기)"""
+        app = mock.Mock(cfg={"spaces": entries, "name": "홍길동"}, opening=set(), share=object())
+        app.hosts = {}
+        app.local_host = lambda sid: app.hosts.get(sid) if sid else None
+        app.pending = []
+        app.run_bg = lambda work, done: app.pending.append((done, work()))
+
+        def attach(e, host, new, quiet):
+            app.hosts[host.space_id] = host
+            e["id"] = host.space_id
+            return host
+        app.attach_host.side_effect = attach
+        return app
+
+    def open_later(self, app):
+        dogani.doganiApp.open_later(app)
+
+    def finish(self, app):
+        for done, res in app.pending:
+            done(res)
+        app.pending.clear()
+
+    def test_opens_in_background(self):
+        d = os.path.join(self.tmp, "notes")
+        os.makedirs(d)
+        e = {"kind": "local", "dir": d}
+        app = self.fake_app([e, {"kind": "join", "host": "x"}, {"kind": "local", "dir": os.path.join(self.tmp, "없음")}])
+        self.open_later(app)
+        self.assertEqual(app.opening, {d, os.path.join(self.tmp, "없음")})   # 여는 중 = 트레이 '여는 중' 표시
+        self.open_later(app)   # 끝나기 전에 또 불러도 같은 폴더를 두 번 열지 않음
+        self.assertEqual(len(app.pending), 2)
+        self.finish(app)
+        self.assertEqual(app.opening, set())
+        self.assertEqual(app.attach_host.call_count, 1)   # 없는 폴더는 붙이지 않음
+        self.assertIn(e["id"], app.hosts)
+        app.tray.update.assert_called()
+        self.open_later(app)   # 이미 연 것은 다시 안 엶
+        self.assertEqual([res for _, res in app.pending], [None])
+
+    def test_attach_new_space_named_after_folder(self):
+        """새 스페이스(.dogani/team.json 없음)는 폴더 이름으로 (스페이스 만들기·뒤에서 열기 모두 이 길)"""
+        d = os.path.join(self.tmp, "업무일지")
+        os.makedirs(d)
+        e = {"kind": "local", "dir": d}
+        app = mock.Mock(cfg={"spaces": [e], "name": "홍길동"})
+        app.entry.return_value = None
+        host, new = dogani.load_host(d, "홍길동")
+        self.assertTrue(new)
+        self.assertIs(dogani.doganiApp.attach_host(app, e, host, new, True), host)
+        self.assertEqual((e["id"], e["name"]), (host.space_id, "업무일지"))
+        app.share.add_space.assert_called_once_with(host)
+
+    def test_closed_meanwhile(self):
+        """여는 사이 스페이스를 닫았거나 폴더를 바꿨으면 버림"""
+        d = os.path.join(self.tmp, "notes")
+        os.makedirs(d)
+        e1, e2 = {"kind": "local", "dir": d}, {"kind": "local", "dir": d + "2"}
+        os.makedirs(d + "2")
+        app = self.fake_app([e1, e2])
+        self.open_later(app)
+        app.cfg["spaces"].remove(e1)
+        e2["dir"] = os.path.join(self.tmp, "다른 폴더")
+        self.finish(app)
+        app.attach_host.assert_not_called()
+        self.assertEqual(app.opening, set())
+
+
 class SwitchBuildTest(unittest.TestCase):
     """개발자 옵션: 버전 7번 누르기, 안정판 ↔ 개발판 전환 명령, 자동 실행은 늘 안정판, exe 환경 변수 걸러내기"""
     def setUp(self):

@@ -42,6 +42,8 @@
   const nameKey = (v) => cleanName(v).replace(/#/g, "").toLowerCase();
   // ---- 노트의 #태그·@이름 (편집기 칩·자동완성). server.py LABEL_RE 와 같은 규칙, 정답 fixtures/shared.json labels
   //      #: 숫자만은 태그 아님. @: 글자로 시작(@3시 같은 글은 이름 아님), 끝의 #16진수 = 같은 이름 팀원 구분. [2] = 토큰
+  // 태그 이름 통째 검사 (일정 팝업·태그 이름 바꾸기): LABEL_RE 의 # 부분·schedule.TAG_BODY 와 같은 규칙
+  const TAG_RE = /^[\p{L}\p{N}_\-/]*[\p{L}_\-/][\p{L}\p{N}_\-/]*$/u;
   const LABEL_RE = /(^|\s)(#[\p{L}\p{N}_\-/]*[\p{L}_\-/][\p{L}\p{N}_\-/]*|@[\p{L}_][\p{L}\p{N}_\-]*(?:#[0-9a-f]{4,8}(?![\p{L}\p{N}_]))?)/gu;
   // ---- 한글 자모 풀기 (자동완성 거르기): 조합 중인 글자("호"·"홍ㄱ")도 "홍길동" 앞부분으로 맞게 낱자모로 펼침. 겹자모(ㅘ·ㄺ)도 나눔
   const CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ", JUNG = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ";
@@ -446,7 +448,7 @@
   })();
 
   window.doganiCalendar = {
-    WD, pad, iso, parseISO, addDays, addMonths, tagHue, eventCard, cleanName, nameKey, uniqNames, LABEL_RE, jamo,
+    WD, pad, iso, parseISO, addDays, addMonths, tagHue, eventCard, cleanName, nameKey, uniqNames, LABEL_RE, TAG_RE, jamo,
     index, isOff, nextWorkday, slotLabels, renderMonth, fitCells, dayEvents,
   };
 })();

@@ -143,7 +143,7 @@ def dated_tasks(text):
 
 # 노트의 #태그·@이름 (편집기 칩·자동완성 후보). calendar.js LABEL_RE 와 같은 규칙, 정답 fixtures/shared.json labels
 #  #: 숫자만은 태그 아님 (#1 같은 번호). @: 글자로 시작 (@3시 같은 글은 이름 아님), 끝의 #16진수 = 같은 이름 팀원 구분
-LABEL_RE = re.compile(r"(?<!\S)(#[\w\-/]*(?:[^\W\d]|[\-/])[\w\-/]*|@[^\W\d][\w\-]*(?:#[0-9a-f]{4,8}(?!\w))?)")
+LABEL_RE = re.compile(r"(?<!\S)(#" + schedule.TAG_BODY + r"|@[^\W\d][\w\-]*(?:#[0-9a-f]{4,8}(?!\w))?)")
 CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
 
 
@@ -466,10 +466,15 @@ class NoteStore:
             for d, s in self.summary.items():
                 if d.year == year and d.month == month:
                     out[d.isoformat()] = day = {"done": s[0], "total": s[1]}
-                    # 그날 노트의 #태그 (달력 태그 칩 줄에 노트에만 적힌 태그도 보이게. 찾기 시작점)
-                    tags = [t for t in self.labels.get(d, ()) if t[0] == "#"]
+                    # 그날 노트의 #태그·@이름 (달력 칩 줄에 그달 일정엔 없고 노트에만 적힌 것도 보이게. 태그는 찾기 시작점)
+                    # 이름은 members 로 따로: 예전 화면은 tags 만 읽어 @이름이 태그로 섞이면 안 됨
+                    labels = self.labels.get(d, ())
+                    tags = [t for t in labels if t[0] == "#"]
+                    members = [t for t in labels if t[0] == "@"]
                     if tags:
                         day["tags"] = tags
+                    if members:
+                        day["members"] = members
             return out
 
 

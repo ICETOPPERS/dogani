@@ -30,6 +30,9 @@ _OPEN_END_RE = re.compile(r"^" + _DATE + r"\s*[-~](?=\s*$|\s+\d{1,2}:|\s*[^\d\s]
 _LIST_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?")
 _MARK_RE = re.compile(r"\*|==")  # 굵게(**)·기울임(*)·하이라이트(==) 기호
 _DECO_RE = re.compile(_DATE + r"\s*✦\s*(.*)$")   # 장식 줄 (글자가 비어도 장식: 일정 "✦" 로 둔갑 안 함)
+# 태그 이름 = 마크다운 노트 태그 규칙: 글자·숫자·_·-·/, 숫자만은 아님. 노트(server.LABEL_RE)·JS(calendar.js TAG_RE·LABEL_RE)와 같음
+TAG_BODY = r"[\w\-/]*(?:[^\W\d]|[\-/])[\w\-/]*"
+_TAG_RE = re.compile(r"#(" + TAG_BODY + ")")   # 태그 칸 낱말 앞부분: "#R&D" = R (다른 편집기와 같게 규칙에 맞는 데까지)
 _MEM_RE = re.compile(r"^@(.+?)~([0-9a-f]{8})$")  # 멤버 "@이름~팀원id" (팀스페이스, 화면엔 id 로 찾은 현재 이름)
 _WHO_RE = re.compile(r"\s+~([0-9a-f]{8})(?:>([0-9a-f]{8}))?\s*$")  # 줄 끝 작성자 꼬리표 " ~작성id" / " ~작성id>수정id" (팀스페이스)
 
@@ -134,8 +137,9 @@ def parse_line(line):
     for f in rest[1:]:
         if f[:1] in ("#", "@"):
             for t in f.split():
-                if len(t) > 1 and t[0] == "#":
-                    tags.append(t[1:])
+                if t[0] == "#":
+                    if m := _TAG_RE.match(t):
+                        tags.append(m[1])
                 elif len(t) > 1 and t[0] == "@":
                     m = _MEM_RE.match(t)
                     name, mid = (m[1], m[2]) if m else (t[1:], "")

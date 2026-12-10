@@ -443,7 +443,9 @@ class Tray(QObject):
         Item = pystray.MenuItem
         host = self.app.local_host(sid)
         if not host:
-            return [Item("폴더를 열지 못했습니다", None, enabled=False),
+            e = self.app.entry(sid) or {}
+            opening = e.get("dir") in self.app.opening
+            return [Item("폴더를 여는 중입니다" if opening else "폴더를 열지 못했습니다", None, enabled=False),
                     Item("대상 폴더 변경하기...", self.emit("change_dir", sid)),
                     pystray.Menu.SEPARATOR,
                     Item("스페이스 닫기", self.emit("close_space", sid))]
@@ -876,11 +878,13 @@ class Bridge(QObject):
             cal.call("setCalDrag", data or "")
 
     @Slot(str)
-    def focusLabel(self, token):
-        """할일 창 편집기에서 고른 #태그·@이름 칩들(공백 구분) → 달력 창이 그 일정을 강조 ("" = 풀기)"""
-        cal = self.win.app.panels.get("cal")
-        if cal:
-            cal.call("focusLabel", token)
+    def setPicks(self, picks_json):
+        """고른 칩 [{field, name}] (JSON) → 다른 창도 같은 고르기 (달력 사이드바·노트 칩·모아 보기가 한 고르기).
+        태그 찾기는 고른 창이 하므로 여기선 모양만 맞춤"""
+        for mode in ("cal", "note"):
+            win = self.win.app.panels.get(mode)
+            if win and win is not self.win:
+                win.call("setPicks", picks_json)
 
     def _note_point(self):
         """마우스가 할일 창 위면 (창, 그 창 안 좌표 x, y), 아니면 (창 또는 None, None, None)"""
@@ -914,6 +918,10 @@ class Bridge(QObject):
             return
         if isinstance(data, dict):
             self.win.app.open_find(data)
+            # 할일 창에서 고른 태그로 찾음 → 달력에도 찾은 날짜 표시 (달력이 찾았으면 이미 표시 중이라 그대로)
+            cal = self.win.app.panels.get("cal")
+            if cal and cal is not self.win:
+                cal.call("findShown", data_json)
 
     @Slot()
     def closeFind(self):
@@ -1403,6 +1411,30 @@ def overlaps(a, b):
     return common in (a, b)
 
 
+def load_host(d, name, known_id=None):
+    """폴더를 스페이스로 열기 → (TeamHost, 새 스페이스인지). 메인 스레드를 쓰지 않아 작업 스레드에서도 부름"""
+    new = not os.path.exists(os.path.join(space.meta_dir(d), "team.json"))
+    return TeamHost(d, TEAM_DIR, name, known_id), new
+
+
+DRIVE_REMOTE = 4
+
+
+def is_network_dir(d):
+    """네트워크 폴더 (\\\\서버\\공유, 네트워크 드라이브). 서버가 꺼져 있으면 폴더 확인 한 번에 20초 넘게 멈추므로
+    켤 때는 건너뛰고 뒤에서 연다. 드라이브 종류만 물어서 이 확인 자체는 네트워크를 타지 않음"""
+    d = os.path.normpath(d or "")
+    if d.startswith("\\\\"):
+        return True
+    drive = os.path.splitdrive(d)[0]
+    if len(drive) != 2:
+        return False
+    try:
+        return ctypes.windll.kernel32.GetDriveTypeW(drive + "\\") == DRIVE_REMOTE
+    except (AttributeError, OSError):
+        return False
+
+
 def screen_key(screen):
     """모니터 식별자: 연결 순서에 따라 바뀌는 DISPLAYn 대신 제조사·모델·일련번호 우선."""
     def base(s):
@@ -1462,7 +1494,9 @@ class doganiApp(QObject):
             self.share.start()
         except OSError:
             self.share = None
-        for e in [e for e in cfg["spaces"] if e["kind"] == "local"]:
+        self.opening = set()    # 뒤에서 여는 중인 내 PC 스페이스 폴더 (open_later)
+        # 내 PC 디스크 폴더만 바로 엶 (빠름). 네트워크 폴더는 트레이·창을 띄운 뒤 open_later 가 뒤에서
+        for e in [e for e in cfg["spaces"] if e["kind"] == "local" and not is_network_dir(e["dir"])]:
             self.open_local(e)
         self.fix_current()
 
@@ -1472,6 +1506,7 @@ class doganiApp(QObject):
         self.team_result.connect(self.on_team_result)
         self.bg_result.connect(self.on_bg_result)
         self.team_timer = QTimer(self, interval=TEAM_POLL_MS, timeout=self.poll_team)
+        self.team_timer.timeout.connect(self.open_later)   # 꺼져 있던 네트워크 폴더·USB 가 다시 보이면 엶
 
     def save_later(self):
         self.save_timer.start()
@@ -1534,13 +1569,17 @@ class doganiApp(QObject):
                 continue
             if e["kind"] == "local":
                 host = self.local_host(sid)
+                sub = "" if host else "연결하는 중" if e["dir"] in self.opening else "폴더 없음"
                 out.append({"key": sid, "name": host.name if host else (e.get("name") or os.path.basename(e["dir"])),
                             "server": f"127.0.0.1:{self.cfg['port']}", "prefix": f"/api/s/{sid}", "kind": "me",
-                            "status": "online" if host else "offline", "sub": "" if host else "폴더 없음"})
+                            "status": "online" if host else "offline", "sub": sub,
+                            # 창의 스페이스 아이콘: 네트워크 폴더면 지구(다른 PC 스페이스와 같음), 인원 수(나 포함)는 이름 뒤
+                            "net": is_network_dir(e["dir"]), "people": len(host.members()) if host else 0})
             else:
                 st = self.join_status.get(sid, "offline")
                 out.append({"key": sid, "name": e.get("name") or "스페이스", "server": e["host"],
-                            "prefix": f"/api/s/{sid}", "kind": "team",
+                            "prefix": f"/api/s/{sid}", "kind": "team", "net": True,
+                            "people": len(e.get("members") or []),   # 마지막으로 받은 팀원 목록 (트레이와 같음)
                             "status": (self.status.get(sid) or "online") if st == "online" else
                             ("blocked" if st == "logged_out" else "offline")})
         return out
@@ -1578,13 +1617,44 @@ class doganiApp(QObject):
             if not quiet:
                 QMessageBox.warning(None, APP_NAME, f"폴더가 없습니다.\n{d}")
             return None
-        new = not os.path.exists(os.path.join(space.meta_dir(d), "team.json"))
         try:
-            host = TeamHost(d, TEAM_DIR, self.cfg["name"], e.get("id"))
+            host, new = load_host(d, self.cfg["name"], e.get("id"))
         except OSError as ex:
             if not quiet:
                 QMessageBox.warning(None, APP_NAME, f"스페이스를 열지 못했습니다.\n{ex}")
             return None
+        return self.attach_host(e, host, new, quiet)
+
+    def open_later(self):
+        """아직 못 연 내 PC 스페이스를 뒤에서 열기: 켤 때 건너뛴 네트워크 폴더, 꺼져 있던 서버, 다시 꽂은 USB.
+        폴더 확인·첫 스캔은 작업 스레드에서 (서버가 꺼져 있으면 20초 넘게 걸림), 붙이기는 메인 스레드에서"""
+        if not self.share:
+            return
+        for e in self.cfg["spaces"]:
+            if e["kind"] != "local" or self.local_host(e.get("id")) or e["dir"] in self.opening:
+                continue
+            d, name = e["dir"], self.cfg["name"]
+            self.opening.add(d)
+
+            def work(d=d, name=name, sid=e.get("id")):
+                return load_host(d, name, sid) if os.path.isdir(d) else None
+
+            def done(res, e=e, d=d):
+                self.opening.discard(d)
+                # 그사이 스페이스를 닫았거나 폴더를 바꿨거나 다른 길로 열었으면 버림
+                if res and any(x is e for x in self.cfg["spaces"]) and e["dir"] == d and not self.local_host(e.get("id")):
+                    if self.attach_host(e, *res, quiet=True):
+                        self.fix_current()
+                        self.save_later()
+                self.push_spaces()
+                self.tray.update()
+
+            self.run_bg(work, done)
+        if self.opening:
+            self.push_spaces()   # '연결하는 중' 표시
+
+    def attach_host(self, e, host, new, quiet):
+        """연 스페이스를 서버에 붙임 → host 또는 None (복사한 폴더라 같은 id 가 이미 열려 있으면)"""
         other = self.entry(host.space_id)
         if other is not None and other is not e:   # 폴더를 복사해 같은 id 가 둘
             if not quiet:
@@ -1592,7 +1662,7 @@ class doganiApp(QObject):
                                     "폴더를 복사했다면 복사본의 .dogani 폴더를 지운 뒤 다시 열어 주세요.")
             return None
         if new:
-            host.rename_team(e.get("name") or os.path.basename(os.path.normpath(d)))
+            host.rename_team(e.get("name") or os.path.basename(os.path.normpath(e["dir"])))
         e["id"] = host.space_id
         e["name"] = host.name   # 폴더가 없을 때 보일 이름
         if hasattr(self, "tray"):   # 시작할 때 연 것은 start() 에서 한꺼번에 알림
@@ -2078,6 +2148,7 @@ class doganiApp(QObject):
                 self.show_panel(mode)
         self.team_timer.start()
         self.poll_team()
+        self.open_later()
         self.report_broken()
         if not self.share:
             self.tray.notify(f"포트 {self.cfg['port']}이(가) 사용 중이라 스페이스를 열 수 없습니다.\n"
